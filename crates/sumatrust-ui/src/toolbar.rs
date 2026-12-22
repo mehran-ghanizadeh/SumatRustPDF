@@ -2,7 +2,7 @@ use crate::app::SumatRustApp;
 use crate::icons;
 use crate::tabs::SidebarMode;
 use gpui::Hsla;
-use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window};
+use gpui::{deferred, div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window};
 use sumatrust_core::model::{ViewMode, ZoomMode};
 
 impl SumatRustApp {
@@ -144,6 +144,23 @@ impl SumatRustApp {
                 .into_any_element()
         };
 
+        let panel_pill = |id: &'static str, label: &'static str, active: bool| {
+            div()
+                .id(id)
+                .h(px(24.0))
+                .px(px(8.0))
+                .rounded(px(4.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .cursor_pointer()
+                .bg(if active { t.accent } else { gpui::rgba(0x00000000).into() })
+                .text_color(if active { t.accent_fg } else { t.chrome_fg })
+                .when(!active, |el| el.hover(move |s| s.bg(t.hover_bg)))
+                .child(label)
+        };
+
         let left_group = div()
             .flex()
             .items_center()
@@ -185,43 +202,58 @@ impl SumatRustApp {
             ))
             .child(
                 div()
-                    .id("tb-zoom-selector")
-                    .h(px(26.0))
-                    .min_w(px(110.0))
-                    .px(px(8.0))
-                    .rounded(px(4.0))
-                    .bg(t.input_bg)
-                    .border_1()
-                    .border_color(if self.zoom_menu_open {
-                        t.accent
-                    } else {
-                        t.hairline
-                    })
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(6.0))
-                    .text_xs()
-                    .text_color(if has_tab { t.chrome_fg } else { t.muted_fg })
-                    .when(has_tab, |el| {
-                        el.cursor_pointer()
-                            .hover(move |s| s.border_color(t.accent))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _ev, _window, cx| {
-                                    let was = this.zoom_menu_open;
-                                    this.close_overlays();
-                                    this.zoom_menu_open = !was;
-                                    cx.notify();
-                                }),
-                            )
-                    })
-                    .child(SharedString::from(zoom_label))
-                    .child(icons::icon(
-                        icons::CHEVRON_DOWN,
-                        px(14.0),
-                        if has_tab { t.chrome_fg } else { t.muted_fg },
-                    )),
+                    .flex_none()
+                    .child(
+                    div()
+                        .id("tb-zoom-selector")
+                        .h(px(26.0))
+                        .min_w(px(110.0))
+                        .px(px(8.0))
+                        .rounded(px(4.0))
+                        .bg(t.input_bg)
+                        .border_1()
+                        .border_color(if self.zoom_menu_open {
+                            t.accent
+                        } else {
+                            t.hairline
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.0))
+                        .text_xs()
+                        .text_color(if has_tab { t.chrome_fg } else { t.muted_fg })
+                        .when(has_tab, |el| {
+                            el.cursor_pointer()
+                                .hover(move |s| s.border_color(t.accent))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        let was = this.zoom_menu_open;
+                                        this.close_overlays();
+                                        this.zoom_menu_open = !was;
+                                        cx.notify();
+                                    }),
+                                )
+                        })
+                        .child(SharedString::from(zoom_label))
+                        .child(icons::icon(
+                            icons::CHEVRON_DOWN,
+                            px(14.0),
+                            if has_tab { t.chrome_fg } else { t.muted_fg },
+                        )),
+           
+                    )
+                    .when(self.zoom_menu_open, |el| {
+                        el.child(deferred(
+                            div()
+                                .absolute()
+                                .top_full()
+                                .left_0()
+                                .pt(px(4.0))
+                                .child(self.render_zoom_menu(cx)),
+                        ))
+                    }),
             )
             .child(tool_btn("tb-zoom-in", "+", has_tab).on_mouse_down(
                 MouseButton::Left,
@@ -244,22 +276,58 @@ impl SumatRustApp {
             ))
             .child(sep())
             .child(
-                tool_btn(
-                    "tb-view-mode",
-                    match view_mode {
-                        ViewMode::Continuous => "Continuous",
-                        ViewMode::SinglePage => "Single Page",
-                    },
-                    has_tab,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _ev, window, cx| {
-                        this.toggle_view_mode(window, cx);
-                    }),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .p(px(2.0))
+                    .rounded(px(5.0))
+                    .bg(t.input_bg)
+                    .border_1()
+                    .border_color(t.hairline)
+                    .when(!has_tab, |el| el.opacity(0.5))
+                    .child(
+                        panel_pill(
+                            "tb-view-continuous",
+                            "Continuous",
+                            view_mode == ViewMode::Continuous,
+                        )
+                        .when(has_tab, |el| {
+                            el.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, window, cx| {
+                                    if this
+                                        .active_tab()
+                                        .is_some_and(|t| t.view_state.view_mode != ViewMode::Continuous)
+                                    {
+                                        this.toggle_view_mode(window, cx);
+                                    }
+                                }),
+                            )
+                        }),
+                    )
+                    .child(
+                        panel_pill(
+                            "tb-view-single",
+                            "Single",
+                            view_mode == ViewMode::SinglePage,
+                        )
+                        .when(has_tab, |el| {
+                            el.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, window, cx| {
+                                    if this
+                                        .active_tab()
+                                        .is_some_and(|t| t.view_state.view_mode != ViewMode::SinglePage)
+                                    {
+                                        this.toggle_view_mode(window, cx);
+                                    }
+                                }),
+                            )
+                        }),
+                    ),
             )
-            .child(tool_btn("tb-find", "Find", has_tab).on_mouse_down(
+            .child(icon_btn("tb-find", icons::SEARCH, "Find", has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, _window, cx| {
                     if this.active_tab().is_some() {
@@ -267,7 +335,7 @@ impl SumatRustApp {
                     }
                 }),
             ))
-            .child(tool_btn("tb-settings", "Settings", true).on_mouse_down(
+            .child(icon_btn("tb-settings", icons::SETTINGS, "Settings", true).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, _window, cx| {
                     this.close_overlays();
@@ -276,22 +344,6 @@ impl SumatRustApp {
                 }),
             ));
 
-        let panel_pill = |id: &'static str, label: &'static str, active: bool| {
-            div()
-                .id(id)
-                .h(px(24.0))
-                .px(px(8.0))
-                .rounded(px(4.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .cursor_pointer()
-                .bg(if active { t.accent } else { gpui::rgba(0x00000000).into() })
-                .text_color(if active { t.accent_fg } else { t.chrome_fg })
-                .when(!active, |el| el.hover(move |s| s.bg(t.hover_bg)))
-                .child(label)
-        };
 
         let right_group = div()
             .flex()
@@ -337,39 +389,6 @@ impl SumatRustApp {
                                     this.set_sidebar_mode(SidebarMode::Hidden, window, cx);
                                 }),
                             ),
-                    ),
-            )
-            .child(
-                div()
-                    .id("tb-palette")
-                    .h(px(26.0))
-                    .px(px(9.0))
-                    .rounded(px(4.0))
-                    .bg(t.input_bg)
-                    .border_1()
-                    .border_color(t.hairline)
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(t.muted_fg)
-                    .hover(move |s| s.border_color(t.accent).text_color(t.chrome_fg))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _ev, _window, cx| {
-                            this.open_palette(cx);
-                        }),
-                    )
-                    .child("Commands")
-                    .child(
-                        div()
-                            .px(px(4.0))
-                            .py(px(1.0))
-                            .rounded(px(3.0))
-                            .bg(t.surface_elevated)
-                            .text_color(t.chrome_fg)
-                            .child("Ctrl+K"),
                     ),
             );
 

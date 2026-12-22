@@ -18,7 +18,8 @@ impl SumatRustApp {
             out.push(self.render_hamburger_menu(cx));
         }
         if self.zoom_menu_open {
-            out.push(self.render_zoom_menu(cx));
+            // The menu itself is rendered inside the toolbar, anchored to the zoom button.
+            out.push(self.render_zoom_menu_backdrop(cx));
         }
         if self.settings_open {
             out.push(self.render_settings_modal(window, cx));
@@ -176,7 +177,7 @@ impl SumatRustApp {
             .into_any_element()
     }
 
-    fn render_zoom_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_zoom_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let presets: [(&str, Option<ZoomMode>, Option<f64>); 9] = [
             ("Fit Width", Some(ZoomMode::FitWidth), None),
@@ -192,10 +193,8 @@ impl SumatRustApp {
 
         let mut list = div()
             .id("zoom-menu")
-            .absolute()
-            .top(px(74.0))
-            .left(px(230.0))
-            .w(px(164.0))
+            .occlude()
+            .min_w(px(170.0))
             .p(px(5.0))
             .rounded(px(6.0))
             .bg(t.panel_bg)
@@ -235,6 +234,12 @@ impl SumatRustApp {
             );
         }
 
+        list.into_any_element()
+    }
+
+    /// Transparent full-window layer that closes the zoom menu on an outside click.
+    /// The menu is a deferred child of the zoom button, painted above this layer.
+    fn render_zoom_menu_backdrop(&mut self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("zoom-backdrop")
             .absolute()
@@ -246,7 +251,6 @@ impl SumatRustApp {
                     cx.notify();
                 }),
             )
-            .child(list)
             .into_any_element()
     }
 
