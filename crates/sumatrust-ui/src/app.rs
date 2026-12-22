@@ -233,12 +233,16 @@ impl SumatRustApp {
             let picked = cx
                 .background_executor()
                 .spawn(async move {
-                    rfd::FileDialog::new()
+                    let mut dialog = rfd::FileDialog::new()
                         .set_title("Open Document")
-                        .add_filter("Supported Documents", &["pdf", "epub", "xps", "cbz", "fb2"])
-                        .add_filter("PDF Documents", &["pdf"])
-                        .add_filter("All Files", &["*"])
-                        .pick_files()
+                        .add_filter(
+                            "All Supported Documents",
+                            &sumatrust_core::formats::SUPPORTED_EXTENSIONS,
+                        );
+                    for (label, exts) in sumatrust_core::formats::FORMAT_GROUPS {
+                        dialog = dialog.add_filter(label, exts);
+                    }
+                    dialog.add_filter("All Files", &["*"]).pick_files()
                 })
                 .await;
 
@@ -1302,12 +1306,12 @@ impl Render for SumatRustApp {
                 let supported: Vec<PathBuf> = paths
                     .paths()
                     .iter()
-                    .filter(|p| sumatrust_win::is_supported_document(p))
+                    .filter(|p| sumatrust_core::formats::is_supported_document(p))
                     .cloned()
                     .collect();
                 if supported.is_empty() {
                     this.toast_message =
-                        Some("Drop a PDF, EPUB, XPS, CBZ, or FB2 file to open it.".to_string());
+                        Some("Drop a supported document (PDF, EPUB, XPS, HTML, MHTML, CHM, TXT, …) to open it.".to_string());
                 }
                 for p in supported {
                     this.open_path(&p, None, window, cx);

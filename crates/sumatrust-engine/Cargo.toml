@@ -8,3 +8,9 @@ authors.workspace = true
 sumatrust-core = { workspace = true }
 mupdf = { workspace = true }
 thiserror = { workspace = true }
+mail-parser = { version = "1", features = ["full_encoding"] }
+libchm = "0.3"
+encoding_rs = "0.8"
+
+[dev-dependencies]
+zip = { version = "2", default-features = false }

@@ -14,18 +14,14 @@ pub const APP_USER_MODEL_ID: &str = "SumatRustPDF.Reader";
 /// Application display name.
 pub const APP_NAME: &str = "SumatRustPDF";
 
-/// File extensions (with leading dot) supported by the reader.
-pub const SUPPORTED_EXTENSIONS: [&str; 5] = [".pdf", ".epub", ".xps", ".cbz", ".fb2"];
+/// File extensions (with leading dot) supported by the reader, derived from the core registry.
+pub fn supported_extensions_dotted() -> Vec<String> {
+    sumatrust_core::formats::dotted_extensions()
+}
 
-/// Returns true when `path` has one of the supported document extensions.
+/// Returns true when \`path\` has one of the supported document extensions.
 pub fn is_supported_document(path: &std::path::Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| {
-            let dotted = format!(".{}", e.to_ascii_lowercase());
-            SUPPORTED_EXTENSIONS.contains(&dotted.as_str())
-        })
-        .unwrap_or(false)
+    sumatrust_core::formats::is_supported_document(path)
 }
 
 #[cfg(windows)]
@@ -43,7 +39,19 @@ mod tests {
         assert!(is_supported_document(Path::new("C:\\a\\Book.PDF")));
         assert!(is_supported_document(Path::new("novel.epub")));
         assert!(is_supported_document(Path::new("comic.cbz")));
-        assert!(!is_supported_document(Path::new("notes.txt")));
+        assert!(is_supported_document(Path::new("notes.txt")));
+        assert!(is_supported_document(Path::new("Help.chm")));
+        assert!(is_supported_document(Path::new("page.mhtml")));
         assert!(!is_supported_document(Path::new("noext")));
+    }
+
+    #[test]
+    fn win_registry_matches_core_registry() {
+        let dotted = supported_extensions_dotted();
+        assert_eq!(dotted.len(), 14);
+        assert_eq!(dotted.len(), sumatrust_core::formats::SUPPORTED_EXTENSIONS.len());
+        for e in ["oxps", "html", "htm", "xhtml", "mhtm", "mhtml", "mht", "chm", "txt"] {
+            assert!(dotted.contains(&format!(".{e}")));
+        }
     }
 }
