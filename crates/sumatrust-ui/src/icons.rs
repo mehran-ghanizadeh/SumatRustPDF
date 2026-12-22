@@ -81,12 +81,6 @@ pub fn icon(path: &'static str, size: Pixels, color: Hsla) -> Svg {
         .text_color(color)
 }
 
-/// Square SVG icon that inherits its color from the parent element's text color,
-/// so parent hover styles (e.g. the close button turning white) apply to it.
-pub fn icon_inherit(path: &'static str, size: Pixels) -> Svg {
-    svg().path(path).flex_none().w(size).h(size)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +117,41 @@ mod tests {
         }
         assert!(assets.load("icons/missing.svg").unwrap().is_none());
         assert_eq!(assets.list("icons/").unwrap().len(), 17);
+    }
+
+    #[test]
+    fn titlebar_icons_use_explicit_colors() {
+        let src = include_str!("titlebar.rs");
+        assert!(!src.contains("icon_inherit"), "titlebar must set an explicit svg color");
+        let calls: Vec<&str> = src.match_indices("icons::icon(").map(|(i, _)| &src[i..]).collect();
+        // info-square, minimize, maximize/restore, close
+        assert_eq!(calls.len(), 4, "expected 4 titlebar svg icons");
+        for call in calls {
+            let end = call.find(")),").unwrap_or(call.len());
+            assert!(call[..end].contains("t.chrome_fg"), "icon without explicit color: {}", &call[..end]);
+        }
+    }
+
+    #[test]
+    fn every_icon_file_is_registered_and_well_formed() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons");
+        let mut count = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("svg") {
+                continue;
+            }
+            count += 1;
+            let name = format!("icons/{}", path.file_name().unwrap().to_str().unwrap());
+            assert!(ICONS.iter().any(|(n, _)| *n == name), "{name} not registered");
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains("<svg") && text.contains("viewBox="), "{name}");
+            assert!(text.contains("stroke=\"#000000\""), "{name} needs an opaque stroke for tinting");
+            assert!(
+                text.contains("<path") || text.contains("<line") || text.contains("<rect") || text.contains("<circle"),
+                "{name} has no drawable shapes"
+            );
+        }
+        assert_eq!(count, ICONS.len());
     }
 }
