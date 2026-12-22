@@ -24,6 +24,7 @@ thiserror = "2"
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.15"
 mupdf = { version = "0.8.0", default-features = false, features = ["base14-fonts", "html", "epub", "xps", "cbz", "svg"] }
 
 [profile.dev]

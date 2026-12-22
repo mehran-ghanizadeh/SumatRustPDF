@@ -1,0 +1,852 @@
+use crate::app::SumatRustApp;
+use crate::palette::{build_palette_items, filter_palette_items};
+use gpui::{
+    div, prelude::*, px, rgb, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
+};
+use std::path::Path;
+use sumatrust_core::color::{background_rgb, text_rgb};
+use sumatrust_core::model::{AccentPreset, RenderMode, Rgb, ZoomMode};
+
+impl SumatRustApp {
+    pub(crate) fn render_overlays(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        if self.hamburger_open {
+            out.push(self.render_hamburger_menu(cx));
+        }
+        if self.zoom_menu_open {
+            out.push(self.render_zoom_menu(cx));
+        }
+        if self.settings_open {
+            out.push(self.render_settings_modal(window, cx));
+        }
+        if self.about_open {
+            out.push(self.render_about_modal(cx));
+        }
+        if self.password_prompt.is_some() {
+            out.push(self.render_password_modal(cx));
+        }
+        if self.palette_open {
+            out.push(self.render_palette_overlay(cx));
+        }
+        out
+    }
+
+    fn render_hamburger_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let recents: Vec<String> = self.recent_files.iter().take(12).cloned().collect();
+
+        let menu_item = |id: &'static str, label: &'static str, shortcut: &'static str| {
+            div()
+                .id(id)
+                .h(px(30.0))
+                .px(px(12.0))
+                .rounded(px(4.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .text_xs()
+                .text_color(t.chrome_fg)
+                .hover(move |s| s.bg(t.hover_bg))
+                .child(label)
+                .child(div().text_color(t.muted_fg).child(shortcut))
+        };
+
+        let mut panel = div()
+            .id("hamburger-menu")
+            .absolute()
+            .top(px(38.0))
+            .left(px(6.0))
+            .w(px(270.0))
+            .p(px(6.0))
+            .rounded(px(6.0))
+            .bg(t.panel_bg)
+            .border_1()
+            .border_color(t.hairline)
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(menu_item("hm-open", "Open…", "Ctrl+O").on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, window, cx| {
+                    this.hamburger_open = false;
+                    this.open_file_dialog(window, cx);
+                }),
+            ))
+            .child(
+                menu_item("hm-palette", "Command Palette…", "Ctrl+K").on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _window, cx| {
+                        this.open_palette(cx);
+                    }),
+                ),
+            )
+            .child(menu_item("hm-settings", "Settings…", "").on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.close_overlays();
+                    this.settings_open = true;
+                    cx.notify();
+                }),
+            ));
+
+        if !recents.is_empty() {
+            panel = panel
+                .child(div().h(px(1.0)).w_full().my(px(4.0)).bg(t.hairline))
+                .child(
+                    div()
+                        .px(px(10.0))
+                        .py(px(2.0))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.muted_fg)
+                        .child("Recent Files"),
+                );
+
+            for (idx, path) in recents.into_iter().enumerate() {
+                let name = Path::new(&path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&path)
+                    .to_string();
+                let open_path = path.clone();
+
+                panel = panel.child(
+                    div()
+                        .id(("hm-recent", idx))
+                        .h(px(26.0))
+                        .px(px(12.0))
+                        .rounded(px(4.0))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(t.chrome_fg)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .hover(move |s| s.bg(t.hover_bg))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, window, cx| {
+                                this.hamburger_open = false;
+                                this.open_path(Path::new(&open_path), None, window, cx);
+                            }),
+                        )
+                        .child(SharedString::from(name)),
+                );
+            }
+        }
+
+        panel = panel
+            .child(div().h(px(1.0)).w_full().my(px(4.0)).bg(t.hairline))
+            .child(menu_item("hm-about", "About SumatRustPDF", "").on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.close_overlays();
+                    this.about_open = true;
+                    cx.notify();
+                }),
+            ))
+            .child(menu_item("hm-exit", "Exit", "Alt+F4").on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, window, _cx| {
+                    this.save_all_sessions();
+                    window.remove_window();
+                }),
+            ));
+
+        div()
+            .id("hamburger-backdrop")
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.hamburger_open = false;
+                    cx.notify();
+                }),
+            )
+            .child(panel)
+            .into_any_element()
+    }
+
+    fn render_zoom_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let presets: [(&str, Option<ZoomMode>, Option<f64>); 9] = [
+            ("Fit Width", Some(ZoomMode::FitWidth), None),
+            ("Fit Page", Some(ZoomMode::FitPage), None),
+            ("Actual Size (100%)", Some(ZoomMode::ActualSize), None),
+            ("50%", None, Some(0.5)),
+            ("75%", None, Some(0.75)),
+            ("125%", None, Some(1.25)),
+            ("150%", None, Some(1.5)),
+            ("200%", None, Some(2.0)),
+            ("300%", None, Some(3.0)),
+        ];
+
+        let mut list = div()
+            .id("zoom-menu")
+            .absolute()
+            .top(px(74.0))
+            .left(px(230.0))
+            .w(px(164.0))
+            .p(px(5.0))
+            .rounded(px(6.0))
+            .bg(t.panel_bg)
+            .border_1()
+            .border_color(t.hairline)
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        for (idx, (label, zmode, custom)) in presets.into_iter().enumerate() {
+            list = list.child(
+                div()
+                    .id(("zoom-opt", idx))
+                    .h(px(26.0))
+                    .px(px(10.0))
+                    .rounded(px(4.0))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(t.chrome_fg)
+                    .hover(move |s| s.bg(t.hover_bg))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, window, cx| {
+                            this.zoom_menu_open = false;
+                            if let Some(m) = zmode {
+                                this.set_zoom_mode(m, window, cx);
+                            } else if let Some(z) = custom {
+                                this.set_custom_zoom(z, window, cx);
+                            }
+                        }),
+                    )
+                    .child(label),
+            );
+        }
+
+        div()
+            .id("zoom-backdrop")
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.zoom_menu_open = false;
+                    cx.notify();
+                }),
+            )
+            .child(list)
+            .into_any_element()
+    }
+
+    fn render_settings_modal(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = self.theme;
+        let current_accent = self.settings.accent_color.clone();
+        let current_theme = self.settings.page_theme;
+
+        let mut accent_row = div().flex().flex_wrap().gap(px(8.0));
+        for (idx, preset) in AccentPreset::PRESETS.iter().enumerate() {
+            let swatch_rgb = Rgb::from_hex(preset.hex).unwrap_or(Rgb::new(0x35, 0x74, 0xC7));
+            let is_selected = current_accent.eq_ignore_ascii_case(preset.hex);
+            let hex = preset.hex.to_string();
+
+            accent_row = accent_row.child(
+                div()
+                    .id(("accent-swatch", idx))
+                    .w(px(54.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(if is_selected {
+                        t.surface_elevated
+                    } else {
+                        t.input_bg
+                    })
+                    .border_1()
+                    .border_color(if is_selected { t.accent } else { t.hairline })
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(t.accent))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            this.set_accent_color(&hex, cx);
+                        }),
+                    )
+                    .child(
+                        div()
+                            .w(px(22.0))
+                            .h(px(22.0))
+                            .rounded(px(11.0))
+                            .bg(rgb(swatch_rgb.to_u32()))
+                            .border_1()
+                            .border_color(if is_selected {
+                                rgb(0xFFFFFF)
+                            } else {
+                                rgb(0x000000)
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(if is_selected { t.chrome_fg } else { t.muted_fg })
+                            .child(preset.name),
+                    ),
+            );
+        }
+
+        let mut theme_row = div().flex().flex_wrap().gap(px(8.0));
+        for (idx, mode) in RenderMode::ALL.iter().copied().enumerate() {
+            let is_selected = current_theme == mode;
+            let bg_rgb = background_rgb(mode);
+            let fg_rgb = text_rgb(mode);
+
+            theme_row = theme_row.child(
+                div()
+                    .id(("page-theme", idx))
+                    .w(px(86.0))
+                    .p(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(if is_selected {
+                        t.surface_elevated
+                    } else {
+                        t.input_bg
+                    })
+                    .border_1()
+                    .border_color(if is_selected { t.accent } else { t.hairline })
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(t.accent))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, window, cx| {
+                            this.set_page_theme(mode, window, cx);
+                        }),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(44.0))
+                            .rounded(px(4.0))
+                            .bg(rgb(bg_rgb.to_u32()))
+                            .border_1()
+                            .border_color(t.hairline)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(fg_rgb.to_u32()))
+                            .child("Aa"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(if is_selected { t.chrome_fg } else { t.muted_fg })
+                            .child(mode.label()),
+                    ),
+            );
+        }
+
+        let modal = div()
+            .id("settings-modal")
+            .w(px(520.0))
+            .p(px(22.0))
+            .rounded(px(10.0))
+            .bg(t.panel_bg)
+            .border_1()
+            .border_color(t.hairline)
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap(px(18.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.chrome_fg)
+                            .child("Settings"),
+                    )
+                    .child(
+                        div()
+                            .id("settings-close")
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(t.muted_fg)
+                            .hover(move |s| s.bg(t.hover_bg).text_color(t.chrome_fg))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.settings_open = false;
+                                    cx.notify();
+                                }),
+                            )
+                            .child("✕"),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.muted_fg)
+                            .child("ACCENT COLOR"),
+                    )
+                    .child(accent_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.muted_fg)
+                            .child("PAGE COLOR MODE"),
+                    )
+                    .child(theme_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .pt(px(6.0))
+                    .child(
+                        div()
+                            .id("settings-done")
+                            .h(px(30.0))
+                            .px(px(16.0))
+                            .rounded(px(5.0))
+                            .bg(t.accent)
+                            .text_color(t.accent_fg)
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.settings_open = false;
+                                    cx.notify();
+                                }),
+                            )
+                            .child("Done"),
+                    ),
+            );
+
+        div()
+            .id("settings-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(t.backdrop)
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.settings_open = false;
+                    cx.notify();
+                }),
+            )
+            .child(modal)
+            .into_any_element()
+    }
+
+    fn render_password_modal(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let Some(prompt) = &self.password_prompt else {
+            return div().into_any_element();
+        };
+        let filename = prompt
+            .path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Document")
+            .to_string();
+        let error_msg = prompt.error.clone();
+        let (before, after) = prompt.input.display_parts(true);
+        let is_empty = prompt.input.value.is_empty();
+
+        let modal = div()
+            .id("password-modal")
+            .w(px(390.0))
+            .p(px(20.0))
+            .rounded(px(10.0))
+            .bg(t.panel_bg)
+            .border_1()
+            .border_color(t.hairline)
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.chrome_fg)
+                    .child("Password Required"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.muted_fg)
+                    .child(SharedString::from(format!(
+                        "Enter password to open '{filename}':"
+                    ))),
+            )
+            .when_some(error_msg, |el, msg| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(t.danger)
+                        .child(SharedString::from(msg)),
+                )
+            })
+            .child(
+                div()
+                    .h(px(32.0))
+                    .w_full()
+                    .px(px(10.0))
+                    .rounded(px(5.0))
+                    .bg(t.input_bg)
+                    .border_1()
+                    .border_color(t.accent)
+                    .flex()
+                    .items_center()
+                    .text_sm()
+                    .text_color(t.chrome_fg)
+                    .when(is_empty, |el| {
+                        el.child(div().w(px(1.5)).h(px(15.0)).bg(t.accent))
+                            .child(div().text_xs().text_color(t.muted_fg).child("Password…"))
+                    })
+                    .when(!is_empty, |el| {
+                        el.child(before)
+                            .child(div().w(px(1.5)).h(px(15.0)).bg(t.accent))
+                            .child(after)
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .pt(px(4.0))
+                    .child(
+                        div()
+                            .id("pw-cancel")
+                            .h(px(30.0))
+                            .px(px(14.0))
+                            .rounded(px(5.0))
+                            .bg(t.surface_elevated)
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(t.chrome_fg)
+                            .hover(move |s| s.bg(t.hover_bg))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.password_prompt = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .child("Cancel"),
+                    )
+                    .child(
+                        div()
+                            .id("pw-unlock")
+                            .h(px(30.0))
+                            .px(px(16.0))
+                            .rounded(px(5.0))
+                            .bg(t.accent)
+                            .text_color(t.accent_fg)
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, window, cx| {
+                                    this.submit_password_prompt(window, cx);
+                                }),
+                            )
+                            .child("Unlock"),
+                    ),
+            );
+
+        div()
+            .id("password-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(t.backdrop)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(modal)
+            .into_any_element()
+    }
+
+    fn render_about_modal(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let modal = div()
+            .id("about-modal")
+            .w(px(380.0))
+            .p(px(22.0))
+            .rounded(px(10.0))
+            .bg(t.panel_bg)
+            .border_1()
+            .border_color(t.hairline)
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.chrome_fg)
+                    .child("SumatRustPDF"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.muted_fg)
+                    .child("Version 0.1.0 • Rust + GPUI 0.3 + MuPDF 0.8 (Static)"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.chrome_fg)
+                    .child("Fast, calm multi-format document reader supporting PDF, EPUB, XPS, CBZ, and FB2."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .pt(px(8.0))
+                    .child(
+                        div()
+                            .id("about-close")
+                            .h(px(28.0))
+                            .px(px(14.0))
+                            .rounded(px(5.0))
+                            .bg(t.accent)
+                            .text_color(t.accent_fg)
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .text_xs()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.about_open = false;
+                                    cx.notify();
+                                }),
+                            )
+                            .child("Close"),
+                    ),
+            );
+
+        div()
+            .id("about-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(t.backdrop)
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.about_open = false;
+                    cx.notify();
+                }),
+            )
+            .child(modal)
+            .into_any_element()
+    }
+
+    fn render_palette_overlay(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let all_items = build_palette_items(&self.recent_files, self.active_tab().is_some());
+        let matches = filter_palette_items(&all_items, &self.palette.input.value);
+        if !matches.is_empty() && self.palette.selected_index >= matches.len() {
+            self.palette.selected_index = matches.len() - 1;
+        }
+        let selected = self.palette.selected_index;
+        let (before, after) = self.palette.input.display_parts(false);
+        let is_empty = self.palette.input.value.is_empty();
+
+        let mut results_box = div().flex().flex_col().gap(px(2.0)).p(px(6.0));
+        if matches.is_empty() {
+            results_box = results_box.child(
+                div()
+                    .px(px(12.0))
+                    .py(px(16.0))
+                    .text_xs()
+                    .text_color(t.muted_fg)
+                    .child("No matching commands"),
+            );
+        } else {
+            for (idx, item) in matches.into_iter().take(12).enumerate() {
+                let is_sel = idx == selected;
+                let cmd = item.command.clone();
+                results_box = results_box.child(
+                    div()
+                        .id(("palette-row", idx))
+                        .h(px(32.0))
+                        .px(px(10.0))
+                        .rounded(px(5.0))
+                        .bg(if is_sel {
+                            t.accent
+                        } else {
+                            gpui::rgba(0x00000000).into()
+                        })
+                        .text_color(if is_sel { t.accent_fg } else { t.chrome_fg })
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .cursor_pointer()
+                        .when(!is_sel, |el| el.hover(move |s| s.bg(t.hover_bg)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, window, cx| {
+                                this.execute_palette_command(cmd.clone(), window, cx);
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .px(px(6.0))
+                                        .py(px(1.0))
+                                        .rounded(px(3.0))
+                                        .bg(if is_sel {
+                                            gpui::rgba(0x00000028).into()
+                                        } else {
+                                            t.surface_elevated
+                                        })
+                                        .text_xs()
+                                        .text_color(if is_sel { t.accent_fg } else { t.muted_fg })
+                                        .child(item.category),
+                                )
+                                .child(div().text_xs().child(SharedString::from(item.title))),
+                        )
+                        .when(!item.shortcut.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if is_sel { t.accent_fg } else { t.muted_fg })
+                                    .child(item.shortcut),
+                            )
+                        }),
+                );
+            }
+        }
+
+        let card = div()
+            .id("palette-card")
+            .mt(px(72.0))
+            .w(px(540.0))
+            .rounded(px(10.0))
+            .bg(t.panel_bg)
+            .border_1()
+            .border_color(t.hairline)
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .h(px(44.0))
+                    .px(px(14.0))
+                    .border_b_1()
+                    .border_color(t.hairline)
+                    .bg(t.input_bg)
+                    .flex()
+                    .items_center()
+                    .text_sm()
+                    .text_color(t.chrome_fg)
+                    .when(is_empty, |el| {
+                        el.child(div().w(px(1.5)).h(px(16.0)).bg(t.accent))
+                            .child(
+                                div()
+                                    .text_color(t.muted_fg)
+                                    .child("Type a command or recent file…"),
+                            )
+                    })
+                    .when(!is_empty, |el| {
+                        el.child(before)
+                            .child(div().w(px(1.5)).h(px(16.0)).bg(t.accent))
+                            .child(after)
+                    }),
+            )
+            .child(results_box);
+
+        div()
+            .id("palette-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(t.backdrop)
+            .flex()
+            .items_start()
+            .justify_center()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.palette_open = false;
+                    cx.notify();
+                }),
+            )
+            .child(card)
+            .into_any_element()
+    }
+}

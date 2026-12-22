@@ -1,4 +1,4 @@
-use gpui::{rgb, Hsla};
+use gpui::{rgb, rgba, Hsla};
 use sumatrust_core::model::{AccentPreset, Rgb};
 
 /// Color tokens combining SumatraloniaPDF's dark chrome with kitab's calm reading-first desk & hairlines.
@@ -8,11 +8,19 @@ pub struct Theme {
     pub window_bg: Hsla,
     pub desk_bg: Hsla,
     pub sidebar_bg: Hsla,
+    pub panel_bg: Hsla,
+    pub input_bg: Hsla,
+    pub surface_elevated: Hsla,
     pub hairline: Hsla,
+    pub page_border: Hsla,
     pub chrome_fg: Hsla,
     pub muted_fg: Hsla,
     pub tab_inactive_bg: Hsla,
     pub hover_bg: Hsla,
+    pub danger: Hsla,
+    pub highlight_bg: Hsla,
+    pub highlight_active_bg: Hsla,
+    pub backdrop: Hsla,
     pub accent: Hsla,
     pub accent_fg: Hsla,
 }
@@ -29,11 +37,19 @@ impl Theme {
             window_bg: rgb(0x2B2B2E).into(),
             desk_bg: rgb(0x222225).into(),
             sidebar_bg: rgb(0x252528).into(),
+            panel_bg: rgb(0x26262A).into(),
+            input_bg: rgb(0x1B1B1E).into(),
+            surface_elevated: rgb(0x313136).into(),
             hairline: rgb(0x3A3A40).into(),
-            chrome_fg: rgb(0xE8E8E8).into(),
+            page_border: rgb(0x38383E).into(),
+            chrome_fg: rgb(0xE8E8EC).into(),
             muted_fg: rgb(0x9E9EA6).into(),
             tab_inactive_bg: rgb(0x2F2F33).into(),
-            hover_bg: rgb(0x45454B).into(),
+            hover_bg: rgb(0x3F3F46).into(),
+            danger: rgb(0xC0504D).into(),
+            highlight_bg: rgba(0xF5D04266).into(),
+            highlight_active_bg: rgba(0xFF9422AA).into(),
+            backdrop: rgba(0x00000088).into(),
             accent: rgb(accent_rgb.to_u32()).into(),
             accent_fg: rgb(fg_rgb.to_u32()).into(),
         }

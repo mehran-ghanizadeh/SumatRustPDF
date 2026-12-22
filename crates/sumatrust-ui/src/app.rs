@@ -1,86 +1,1092 @@
+use crate::palette::{
+    build_palette_items, filter_palette_items, PaletteCommand, PaletteState,
+};
+use crate::tabs::{DocumentTab, PageRenderKey, SidebarMode};
+use crate::text_input::{TextInputOutcome, TextInputState};
 use crate::theme::Theme;
 use gpui::{
-    div, img, prelude::*, px, Context, ImageSource, IntoElement, ObjectFit, Render, RenderImage,
-    SharedString, Window,
+    actions, div, prelude::*, px, App, Context, FocusHandle, IntoElement, KeyBinding, KeyDownEvent,
+    MouseButton, Render, RenderImage, SharedString, Window,
 };
 use image::{Frame, RgbaImage};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use sumatrust_core::model::{DocumentMeta, RenderMode, Rotation};
-use sumatrust_core::persistence::{app_data_dir, SettingsStore};
-use sumatrust_engine::{DocEngine, DocHandle, RenderRequest};
+use sumatrust_core::model::{RenderMode, Rotation, SearchMatch, ViewMode, ViewState, ZoomMode};
+use sumatrust_core::persistence::{
+    app_data_dir, AppSettings, RecentFilesService, SessionService, SettingsStore,
+};
+use sumatrust_engine::{DocEngine, EngineError, RenderRequest};
 
-/// Root GPUI view for SumatRustPDF (Phase 0/1 shell proving GPUI 0.3.0 + MuPDF rendering).
+actions!(
+    sumatrust,
+    [
+        OpenFile,
+        CloseTab,
+        NextTab,
+        PrevTab,
+        OpenFind,
+        OpenPalette,
+        ToggleMenu,
+    ]
+);
+
+/// Registers global GPUI keybindings for SumatRustPDF.
+pub fn register_keybindings(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-o", OpenFile, None),
+        KeyBinding::new("ctrl-w", CloseTab, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PrevTab, None),
+        KeyBinding::new("ctrl-f", OpenFind, None),
+        KeyBinding::new("ctrl-k", OpenPalette, None),
+        KeyBinding::new("f10", ToggleMenu, None),
+    ]);
+}
+
+pub struct PasswordPromptState {
+    pub path: PathBuf,
+    pub input: TextInputState,
+    pub error: Option<String>,
+}
+
+/// Root GPUI view for SumatRustPDF.
 pub struct SumatRustApp {
-    engine: Arc<dyn DocEngine>,
-    theme: Theme,
-    doc_handle: Option<DocHandle>,
-    doc_meta: Option<DocumentMeta>,
-    first_page: Option<Arc<RenderImage>>,
-    status_message: SharedString,
+    pub(crate) engine: Arc<dyn DocEngine>,
+    pub(crate) focus_handle: FocusHandle,
+    pub(crate) settings_store: SettingsStore,
+    pub(crate) recent_service: RecentFilesService,
+    pub(crate) session_service: SessionService,
+    pub(crate) settings: AppSettings,
+    pub(crate) theme: Theme,
+    pub(crate) recent_files: Vec<String>,
+    pub(crate) tabs: Vec<DocumentTab>,
+    pub(crate) active_tab: Option<usize>,
+    pub(crate) next_tab_id: u64,
+    pub(crate) sidebar_mode: SidebarMode,
+    pub(crate) sidebar_width: f32,
+    pub(crate) resizing_sidebar: bool,
+    pub(crate) hamburger_open: bool,
+    pub(crate) zoom_menu_open: bool,
+    pub(crate) settings_open: bool,
+    pub(crate) about_open: bool,
+    pub(crate) palette_open: bool,
+    pub(crate) palette: PaletteState,
+    pub(crate) find_open: bool,
+    pub(crate) find_input: TextInputState,
+    pub(crate) find_searching: bool,
+    pub(crate) password_prompt: Option<PasswordPromptState>,
+    pub(crate) page_jump_editing: bool,
+    pub(crate) page_jump_input: TextInputState,
+    pub(crate) pending_drop_images: Vec<Arc<RenderImage>>,
+    pub(crate) toast_message: Option<String>,
 }
 
 impl SumatRustApp {
     pub fn new(
         engine: Arc<dyn DocEngine>,
         initial_file: Option<&Path>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Self {
-        let settings = SettingsStore::new(app_data_dir()).load();
+        let data_dir = app_data_dir();
+        let settings_store = SettingsStore::new(&data_dir);
+        let recent_service = RecentFilesService::new(&data_dir, RecentFilesService::DEFAULT_MAX);
+        let session_service = SessionService::new(&data_dir);
+
+        let settings = settings_store.load();
         let theme = Theme::from_accent_hex(&settings.accent_color);
+        let recent_files = recent_service.get();
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
 
         let mut app = Self {
             engine,
+            focus_handle,
+            settings_store,
+            recent_service,
+            session_service,
+            settings,
             theme,
-            doc_handle: None,
-            doc_meta: None,
-            first_page: None,
-            status_message: SharedString::from("Open a document (Ctrl+O) — Phase 1 Shell"),
+            recent_files,
+            tabs: Vec::new(),
+            active_tab: None,
+            next_tab_id: 1,
+            sidebar_mode: SidebarMode::Hidden,
+            sidebar_width: 240.0,
+            resizing_sidebar: false,
+            hamburger_open: false,
+            zoom_menu_open: false,
+            settings_open: false,
+            about_open: false,
+            palette_open: false,
+            palette: PaletteState::default(),
+            find_open: false,
+            find_input: TextInputState::new(),
+            find_searching: false,
+            password_prompt: None,
+            page_jump_editing: false,
+            page_jump_input: TextInputState::new(),
+            pending_drop_images: Vec::new(),
+            toast_message: None,
         };
 
         if let Some(path) = initial_file {
-            app.open_initial(path, settings.page_theme);
+            app.open_path(path, None, window, cx);
         }
 
         app
     }
 
-    fn open_initial(&mut self, path: &Path, mode: RenderMode) {
-        match self.engine.open(path, None) {
-            Ok((handle, meta)) => {
-                self.doc_handle = Some(handle);
-                let title = meta.title.clone();
-                let count = meta.page_count;
-                self.doc_meta = Some(meta);
+    pub(crate) fn active_tab(&self) -> Option<&DocumentTab> {
+        self.active_tab.and_then(|idx| self.tabs.get(idx))
+    }
 
-                match self.engine.render_page(
-                    handle,
-                    RenderRequest {
-                        page: 0,
-                        scale: 1.5,
-                        rotation: Rotation::Deg0,
-                        mode,
-                        generation: 1,
-                    },
-                ) {
+    pub(crate) fn active_tab_mut(&mut self) -> Option<&mut DocumentTab> {
+        self.active_tab.and_then(|idx| self.tabs.get_mut(idx))
+    }
+
+    pub(crate) fn viewport_dimensions(&self, window: &Window) -> (f64, f64) {
+        let win = window.viewport_size();
+        let sidebar_w = if self.sidebar_mode != SidebarMode::Hidden && self.active_tab().is_some() {
+            self.sidebar_width as f64 + 4.0
+        } else {
+            0.0
+        };
+        let top_chrome = 36.0 + 2.0 + 38.0 + if self.find_open { 38.0 } else { 0.0 };
+        let vw = (f32::from(win.width) as f64 - sidebar_w).max(200.0);
+        let vh = (f32::from(win.height) as f64 - top_chrome).max(200.0);
+        (vw, vh)
+    }
+
+    pub(crate) fn close_overlays(&mut self) {
+        self.hamburger_open = false;
+        self.zoom_menu_open = false;
+        self.settings_open = false;
+        self.about_open = false;
+        self.palette_open = false;
+        self.page_jump_editing = false;
+    }
+
+    pub(crate) fn toggle_hamburger(&mut self, cx: &mut Context<Self>) {
+        let was = self.hamburger_open;
+        self.close_overlays();
+        self.hamburger_open = !was;
+        cx.notify();
+    }
+
+    pub(crate) fn open_palette(&mut self, cx: &mut Context<Self>) {
+        self.close_overlays();
+        self.palette.reset();
+        self.palette_open = true;
+        cx.notify();
+    }
+
+    pub(crate) fn open_find_bar(&mut self, cx: &mut Context<Self>) {
+        self.close_overlays();
+        self.find_open = true;
+        if let Some(tab) = self.active_tab() {
+            if !tab.search_query.is_empty() && self.find_input.value.is_empty() {
+                self.find_input.set_value(tab.search_query.clone());
+            }
+        }
+        self.find_input.select_all();
+        cx.notify();
+    }
+
+    pub(crate) fn close_find_bar(&mut self, cx: &mut Context<Self>) {
+        self.find_open = false;
+        self.find_searching = false;
+        self.find_input.clear();
+        if let Some(tab) = self.active_tab_mut() {
+            tab.search_query.clear();
+            tab.search_matches.clear();
+            tab.active_match_index = None;
+            tab.search_generation = tab.search_generation.wrapping_add(1);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn begin_page_jump(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let cur = (tab.view_state.current_page + 1).to_string();
+        self.close_overlays();
+        self.page_jump_editing = true;
+        self.page_jump_input.set_value(cur);
+        self.page_jump_input.select_all();
+        cx.notify();
+    }
+
+    pub(crate) fn open_file_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays();
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async move {
+                    rfd::FileDialog::new()
+                        .set_title("Open Document")
+                        .add_filter("Supported Documents", &["pdf", "epub", "xps", "cbz", "fb2"])
+                        .add_filter("PDF Documents", &["pdf"])
+                        .add_filter("All Files", &["*"])
+                        .pick_files()
+                })
+                .await;
+
+            if let Some(paths) = picked {
+                let _ = this.update(cx, |app, cx| {
+                    for p in paths {
+                        app.open_path_no_window(&p, None, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_path(
+        &mut self,
+        path: &Path,
+        password: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_path_no_window(path, password, cx);
+        if let Some(tab) = self.active_tab() {
+            window.set_window_title(&format!("{} — SumatRustPDF", tab.title));
+        }
+    }
+
+    fn open_path_no_window(
+        &mut self,
+        path: &Path,
+        password: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        // Focus existing tab if already open
+        if let Some(existing_idx) = self
+            .tabs
+            .iter()
+            .position(|t| t.path.to_string_lossy().eq_ignore_ascii_case(&path.to_string_lossy()))
+        {
+            self.save_active_session();
+            self.active_tab = Some(existing_idx);
+            self.toast_message = None;
+            cx.notify();
+            return;
+        }
+
+        match self.engine.open(path, password) {
+            Ok((handle, meta)) => {
+                self.password_prompt = None;
+                self.toast_message = None;
+                self.save_active_session();
+
+                let path_str = path.to_string_lossy().to_string();
+                let restored_state = self
+                    .session_service
+                    .get(&path_str)
+                    .unwrap_or_else(ViewState::default);
+
+                let tab_id = self.next_tab_id;
+                self.next_tab_id += 1;
+                let tab = DocumentTab::new(tab_id, handle, meta, restored_state);
+                self.tabs.push(tab);
+                self.active_tab = Some(self.tabs.len() - 1);
+
+                if let Ok(updated) = self.recent_service.add(&path_str) {
+                    self.recent_files = updated;
+                }
+
+                self.load_outline_async(tab_id, handle, cx);
+                cx.notify();
+            }
+            Err(EngineError::NeedsPassword) => {
+                self.password_prompt = Some(PasswordPromptState {
+                    path: path.to_path_buf(),
+                    input: TextInputState::new(),
+                    error: None,
+                });
+                cx.notify();
+            }
+            Err(EngineError::WrongPassword) => {
+                self.password_prompt = Some(PasswordPromptState {
+                    path: path.to_path_buf(),
+                    input: TextInputState::new(),
+                    error: Some("Incorrect password. Please try again.".to_string()),
+                });
+                cx.notify();
+            }
+            Err(e) => {
+                self.toast_message = Some(format!("Could not open file: {e}"));
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn submit_password_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((path, pw)) = self
+            .password_prompt
+            .as_ref()
+            .map(|p| (p.path.clone(), p.input.value.clone()))
+        else {
+            return;
+        };
+        self.open_path(&path, Some(&pw), window, cx);
+    }
+
+    pub(crate) fn select_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        self.save_active_session();
+        self.active_tab = Some(idx);
+        self.page_jump_editing = false;
+        if let Some(tab) = self.active_tab() {
+            window.set_window_title(&format!("{} — SumatRustPDF", tab.title));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        self.save_tab_session(idx);
+        let mut removed = self.tabs.remove(idx);
+        self.pending_drop_images.extend(removed.drain_all_images());
+        self.engine.close(removed.doc_handle);
+
+        if self.tabs.is_empty() {
+            self.active_tab = None;
+            self.find_open = false;
+            window.set_window_title("SumatRustPDF");
+        } else {
+            let new_idx = match self.active_tab {
+                Some(active) if active > idx => active - 1,
+                Some(active) if active >= self.tabs.len() => self.tabs.len() - 1,
+                Some(active) => active,
+                None => 0,
+            };
+            self.active_tab = Some(new_idx);
+            if let Some(tab) = self.active_tab() {
+                window.set_window_title(&format!("{} — SumatRustPDF", tab.title));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cycle_tab(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() <= 1 {
+            return;
+        }
+        let cur = self.active_tab.unwrap_or(0) as isize;
+        let len = self.tabs.len() as isize;
+        let next = (cur + delta).rem_euclid(len) as usize;
+        self.select_tab(next, window, cx);
+    }
+
+    pub(crate) fn go_to_page(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let (vw, vh) = self.viewport_dimensions(window);
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        if tab.page_count == 0 {
+            return;
+        }
+        let target = page.min(tab.page_count - 1);
+        tab.view_state.current_page = target;
+        let layout = tab.compute_layout(vw, vh);
+        if tab.view_state.view_mode == ViewMode::Continuous {
+            tab.view_state.scroll_offset = tab.scroll_offset_for_page(&layout, target);
+            tab.clamp_scroll(&layout, vw, vh);
+        } else {
+            tab.view_state.scroll_offset = 0.0;
+            tab.scroll_x = 0.0;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn next_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.view_state.current_page + 1 < tab.page_count {
+            self.go_to_page(tab.view_state.current_page + 1, window, cx);
+        }
+    }
+
+    pub(crate) fn prev_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.view_state.current_page > 0 {
+            self.go_to_page(tab.view_state.current_page - 1, window, cx);
+        }
+    }
+
+    pub(crate) fn zoom_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (vw, vh) = self.viewport_dimensions(window);
+        let engine = Arc::clone(&self.engine);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.zoom_in(vw, vh);
+            engine.set_generation(tab.doc_handle, tab.render_generation);
+            let layout = tab.compute_layout(vw, vh);
+            tab.clamp_scroll(&layout, vw, vh);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn zoom_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (vw, vh) = self.viewport_dimensions(window);
+        let engine = Arc::clone(&self.engine);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.zoom_out(vw, vh);
+            engine.set_generation(tab.doc_handle, tab.render_generation);
+            let layout = tab.compute_layout(vw, vh);
+            tab.clamp_scroll(&layout, vw, vh);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_zoom_mode(
+        &mut self,
+        mode: ZoomMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (vw, vh) = self.viewport_dimensions(window);
+        let engine = Arc::clone(&self.engine);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.set_zoom_mode(mode);
+            engine.set_generation(tab.doc_handle, tab.render_generation);
+            let layout = tab.compute_layout(vw, vh);
+            tab.clamp_scroll(&layout, vw, vh);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_custom_zoom(
+        &mut self,
+        zoom: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (vw, vh) = self.viewport_dimensions(window);
+        let engine = Arc::clone(&self.engine);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.set_custom_zoom(zoom);
+            engine.set_generation(tab.doc_handle, tab.render_generation);
+            let layout = tab.compute_layout(vw, vh);
+            tab.clamp_scroll(&layout, vw, vh);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn rotate_cw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (vw, vh) = self.viewport_dimensions(window);
+        let engine = Arc::clone(&self.engine);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.view_state.rotation = tab.view_state.rotation.rotate_cw();
+            let generation = tab.bump_generation();
+            engine.set_generation(tab.doc_handle, generation);
+            let layout = tab.compute_layout(vw, vh);
+            tab.clamp_scroll(&layout, vw, vh);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn rotate_ccw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (vw, vh) = self.viewport_dimensions(window);
+        let engine = Arc::clone(&self.engine);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.view_state.rotation = tab.view_state.rotation.rotate_ccw();
+            let generation = tab.bump_generation();
+            engine.set_generation(tab.doc_handle, generation);
+            let layout = tab.compute_layout(vw, vh);
+            tab.clamp_scroll(&layout, vw, vh);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_view_mode(
+        &mut self,
+        mode: ViewMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (vw, vh) = self.viewport_dimensions(window);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.view_state.view_mode = mode;
+            let layout = tab.compute_layout(vw, vh);
+            if mode == ViewMode::Continuous {
+                let p = tab.view_state.current_page;
+                tab.view_state.scroll_offset = tab.scroll_offset_for_page(&layout, p);
+            } else {
+                tab.view_state.scroll_offset = 0.0;
+            }
+            tab.clamp_scroll(&layout, vw, vh);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_view_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = match self.active_tab().map(|t| t.view_state.view_mode) {
+            Some(ViewMode::Continuous) => ViewMode::SinglePage,
+            _ => ViewMode::Continuous,
+        };
+        self.set_view_mode(next, window, cx);
+    }
+
+    pub(crate) fn set_sidebar_mode(
+        &mut self,
+        mode: SidebarMode,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_mode = mode;
+        if let Some(tab) = self.active_tab_mut() {
+            tab.sidebar_scroll_y = 0.0;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_accent_color(&mut self, hex: &str, cx: &mut Context<Self>) {
+        self.settings.accent_color = hex.to_string();
+        self.theme = Theme::from_accent_hex(hex);
+        let _ = self.settings_store.save(&self.settings);
+        cx.notify();
+    }
+
+    pub(crate) fn set_page_theme(
+        &mut self,
+        mode: RenderMode,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.page_theme == mode {
+            return;
+        }
+        self.settings.page_theme = mode;
+        let _ = self.settings_store.save(&self.settings);
+
+        for tab in &mut self.tabs {
+            let evicted = tab.drain_all_images();
+            self.pending_drop_images.extend(evicted);
+            let generation = tab.bump_generation();
+            self.engine.set_generation(tab.doc_handle, generation);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn print_active_document(&mut self, cx: &mut Context<Self>) {
+        let _available = sumatrust_win::print::is_available();
+        self.toast_message =
+            Some("Native Windows printing will be enabled in Phase 5.".to_string());
+        cx.notify();
+    }
+
+    pub(crate) fn save_tab_session(&self, idx: usize) {
+        if let Some(tab) = self.tabs.get(idx) {
+            let path_str = tab.path.to_string_lossy();
+            let _ = self.session_service.save(&path_str, &tab.view_state);
+        }
+    }
+
+    pub(crate) fn save_active_session(&self) {
+        if let Some(idx) = self.active_tab {
+            self.save_tab_session(idx);
+        }
+    }
+
+    pub(crate) fn save_all_sessions(&self) {
+        for idx in 0..self.tabs.len() {
+            self.save_tab_session(idx);
+        }
+    }
+
+    // --- Async engine tasks ---
+
+    pub(crate) fn ensure_page_rendered(
+        &mut self,
+        tab_id: u64,
+        page: usize,
+        scale: f64,
+        rotation: Rotation,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = self.settings.page_theme;
+        let key = PageRenderKey::new(page, scale, rotation, mode);
+
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return;
+        };
+        if tab.rendered_pages.contains_key(&key) || tab.rendering_pages.contains(&key) {
+            return;
+        }
+        tab.rendering_pages.insert(key);
+        let handle = tab.doc_handle;
+        let generation = tab.render_generation;
+        let engine = Arc::clone(&self.engine);
+
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    engine.render_page(
+                        handle,
+                        RenderRequest {
+                            page,
+                            scale,
+                            rotation,
+                            mode,
+                            generation,
+                        },
+                    )
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                let Some(tab) = app.tabs.iter_mut().find(|t| t.id == tab_id) else {
+                    return;
+                };
+                match res {
                     Ok(rendered) => {
                         if let Some(buf) =
                             RgbaImage::from_raw(rendered.width, rendered.height, rendered.bgra)
                         {
                             let image = Arc::new(RenderImage::new([Frame::new(buf)]));
-                            self.first_page = Some(image);
-                            self.status_message =
-                                SharedString::from(format!("{title} — Page 1 of {count}"));
+                            let evicted = tab.insert_rendered_page(key, image);
+                            app.pending_drop_images.extend(evicted);
+                            cx.notify();
+                        } else {
+                            tab.rendering_pages.remove(&key);
                         }
                     }
-                    Err(e) => {
-                        self.status_message = SharedString::from(format!("Render error: {e}"));
+                    Err(_) => {
+                        tab.rendering_pages.remove(&key);
                     }
                 }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn ensure_thumbnail_rendered(
+        &mut self,
+        tab_id: u64,
+        page: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = self.settings.page_theme;
+        let key = (page, mode);
+        let thumb_w = (self.sidebar_width as f64 - 40.0).clamp(90.0, 220.0);
+
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return;
+        };
+        if tab.thumbnails.contains_key(&key) || tab.rendering_thumbnails.contains(&key) {
+            return;
+        }
+        let page_w = tab
+            .page_sizes
+            .get(page)
+            .map(|s| s.width.max(1.0))
+            .unwrap_or(612.0);
+        let scale = (thumb_w / page_w).clamp(0.1, 0.5);
+        tab.rendering_thumbnails.insert(key);
+        let handle = tab.doc_handle;
+        let generation = tab.render_generation;
+        let engine = Arc::clone(&self.engine);
+
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    engine.render_page(
+                        handle,
+                        RenderRequest {
+                            page,
+                            scale,
+                            rotation: Rotation::Deg0,
+                            mode,
+                            generation,
+                        },
+                    )
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                let Some(tab) = app.tabs.iter_mut().find(|t| t.id == tab_id) else {
+                    return;
+                };
+                match res {
+                    Ok(rendered) => {
+                        if let Some(buf) =
+                            RgbaImage::from_raw(rendered.width, rendered.height, rendered.bgra)
+                        {
+                            let image = Arc::new(RenderImage::new([Frame::new(buf)]));
+                            let evicted = tab.insert_thumbnail(key, image);
+                            app.pending_drop_images.extend(evicted);
+                            cx.notify();
+                        } else {
+                            tab.rendering_thumbnails.remove(&key);
+                        }
+                    }
+                    Err(_) => {
+                        tab.rendering_thumbnails.remove(&key);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn load_outline_async(
+        &mut self,
+        tab_id: u64,
+        handle: sumatrust_engine::DocHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let engine = Arc::clone(&self.engine);
+        cx.spawn(async move |this, cx| {
+            let outline = cx
+                .background_executor()
+                .spawn(async move { engine.outline(handle).unwrap_or_default() })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    // Expand top-level outline nodes by default for immediate browsing
+                    for (idx, item) in outline.iter().enumerate() {
+                        if !item.children.is_empty() {
+                            tab.expanded_outline_nodes.insert(idx.to_string());
+                        }
+                    }
+                    tab.outline = outline;
+                    tab.outline_loaded = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn ensure_links_loaded(&mut self, tab_id: u64, page: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return;
+        };
+        if tab.links_cache.contains_key(&page) || tab.links_loading.contains(&page) {
+            return;
+        }
+        tab.links_loading.insert(page);
+        let handle = tab.doc_handle;
+        let engine = Arc::clone(&self.engine);
+
+        cx.spawn(async move |this, cx| {
+            let links = cx
+                .background_executor()
+                .spawn(async move { engine.links(handle, page).unwrap_or_default() })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    tab.links_loading.remove(&page);
+                    tab.links_cache.insert(page, links);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn trigger_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.find_input.value.trim().to_string();
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        tab.search_generation = tab.search_generation.wrapping_add(1);
+        let generation = tab.search_generation;
+        tab.search_query = query.clone();
+        tab.search_matches.clear();
+        tab.active_match_index = None;
+
+        if query.is_empty() {
+            self.find_searching = false;
+            cx.notify();
+            return;
+        }
+
+        let tab_id = tab.id;
+        let handle = tab.doc_handle;
+        let page_count = tab.page_count;
+        let engine = Arc::clone(&self.engine);
+        self.find_searching = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let matches = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut all: Vec<SearchMatch> = Vec::new();
+                    for page in 0..page_count {
+                        if let Ok(found) = engine.search_page(handle, page, &query) {
+                            all.extend(found);
+                        }
+                    }
+                    all
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    if tab.search_generation == generation {
+                        let has_any = !matches.is_empty();
+                        tab.search_matches = matches;
+                        tab.active_match_index = if has_any { Some(0) } else { None };
+                        app.find_searching = false;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn next_search_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target_page = {
+            let Some(tab) = self.active_tab_mut() else {
+                return;
+            };
+            if tab.search_matches.is_empty() {
+                return;
             }
-            Err(e) => {
-                self.status_message = SharedString::from(format!("Could not open: {e}"));
+            let next = match tab.active_match_index {
+                Some(i) => (i + 1) % tab.search_matches.len(),
+                None => 0,
+            };
+            tab.active_match_index = Some(next);
+            tab.search_matches[next].page
+        };
+        self.go_to_page(target_page, window, cx);
+    }
+
+    pub(crate) fn prev_search_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target_page = {
+            let Some(tab) = self.active_tab_mut() else {
+                return;
+            };
+            if tab.search_matches.is_empty() {
+                return;
+            }
+            let prev = match tab.active_match_index {
+                Some(0) | None => tab.search_matches.len() - 1,
+                Some(i) => i - 1,
+            };
+            tab.active_match_index = Some(prev);
+            tab.search_matches[prev].page
+        };
+        self.go_to_page(target_page, window, cx);
+    }
+
+    pub(crate) fn execute_palette_command(
+        &mut self,
+        cmd: PaletteCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_open = false;
+        match cmd {
+            PaletteCommand::OpenFile => self.open_file_dialog(window, cx),
+            PaletteCommand::CloseTab => {
+                if let Some(idx) = self.active_tab {
+                    self.close_tab(idx, window, cx);
+                }
+            }
+            PaletteCommand::NextTab => self.cycle_tab(1, window, cx),
+            PaletteCommand::PrevTab => self.cycle_tab(-1, window, cx),
+            PaletteCommand::Find => self.open_find_bar(cx),
+            PaletteCommand::SidebarContents => {
+                self.set_sidebar_mode(SidebarMode::Contents, window, cx)
+            }
+            PaletteCommand::SidebarThumbnails => {
+                self.set_sidebar_mode(SidebarMode::Thumbnails, window, cx)
+            }
+            PaletteCommand::SidebarHide => self.set_sidebar_mode(SidebarMode::Hidden, window, cx),
+            PaletteCommand::ZoomFitWidth => self.set_zoom_mode(ZoomMode::FitWidth, window, cx),
+            PaletteCommand::ZoomFitPage => self.set_zoom_mode(ZoomMode::FitPage, window, cx),
+            PaletteCommand::ZoomActualSize => self.set_zoom_mode(ZoomMode::ActualSize, window, cx),
+            PaletteCommand::ZoomIn => self.zoom_in(window, cx),
+            PaletteCommand::ZoomOut => self.zoom_out(window, cx),
+            PaletteCommand::RotateLeft => self.rotate_ccw(window, cx),
+            PaletteCommand::RotateRight => self.rotate_cw(window, cx),
+            PaletteCommand::ViewContinuous => {
+                self.set_view_mode(ViewMode::Continuous, window, cx)
+            }
+            PaletteCommand::ViewSinglePage => {
+                self.set_view_mode(ViewMode::SinglePage, window, cx)
+            }
+            PaletteCommand::PageTheme(mode) => self.set_page_theme(mode, window, cx),
+            PaletteCommand::OpenSettings => {
+                self.close_overlays();
+                self.settings_open = true;
+                cx.notify();
+            }
+            PaletteCommand::PrintDocument => self.print_active_document(cx),
+            PaletteCommand::About => {
+                self.close_overlays();
+                self.about_open = true;
+                cx.notify();
+            }
+            PaletteCommand::Exit => {
+                self.save_all_sessions();
+                window.remove_window();
+            }
+            PaletteCommand::OpenRecent(path) => {
+                self.open_path(Path::new(&path), None, window, cx);
+            }
+        }
+    }
+
+    fn handle_key_down(
+        &mut self,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &ev.keystroke;
+
+        // 1. Password modal captures all keys
+        if let Some(prompt) = &mut self.password_prompt {
+            match prompt.input.handle_keystroke(ks, false) {
+                TextInputOutcome::Submit => {
+                    self.submit_password_prompt(window, cx);
+                }
+                TextInputOutcome::Cancel => {
+                    self.password_prompt = None;
+                    cx.notify();
+                }
+                TextInputOutcome::Changed | TextInputOutcome::CursorMoved => {
+                    cx.notify();
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // 2. Command Palette captures typing + Up/Down/Enter/Esc
+        if self.palette_open {
+            let items = build_palette_items(&self.recent_files, self.active_tab().is_some());
+            let filtered = filter_palette_items(&items, &self.palette.input.value);
+            if ks.key == "up" {
+                self.palette.move_up(filtered.len().min(12));
+                cx.notify();
+                return;
+            }
+            if ks.key == "down" {
+                self.palette.move_down(filtered.len().min(12));
+                cx.notify();
+                return;
+            }
+            match self.palette.input.handle_keystroke(ks, false) {
+                TextInputOutcome::Submit => {
+                    if let Some(item) = filtered.get(self.palette.selected_index) {
+                        self.execute_palette_command(item.command.clone(), window, cx);
+                    }
+                }
+                TextInputOutcome::Cancel => {
+                    self.palette_open = false;
+                    cx.notify();
+                }
+                TextInputOutcome::Changed => {
+                    self.palette.selected_index = 0;
+                    cx.notify();
+                }
+                TextInputOutcome::CursorMoved => cx.notify(),
+                _ => {}
+            }
+            return;
+        }
+
+        // 3. Inline Page Jump input
+        if self.page_jump_editing {
+            match self.page_jump_input.handle_keystroke(ks, true) {
+                TextInputOutcome::Submit => {
+                    if let Ok(num) = self.page_jump_input.value.trim().parse::<usize>() {
+                        if num >= 1 {
+                            self.go_to_page(num - 1, window, cx);
+                        }
+                    }
+                    self.page_jump_editing = false;
+                    cx.notify();
+                }
+                TextInputOutcome::Cancel => {
+                    self.page_jump_editing = false;
+                    cx.notify();
+                }
+                TextInputOutcome::Changed | TextInputOutcome::CursorMoved => cx.notify(),
+                _ => {}
+            }
+            return;
+        }
+
+        // 4. Find Bar input
+        if self.find_open && !self.settings_open && !self.about_open && !self.hamburger_open {
+            match self.find_input.handle_keystroke(ks, false) {
+                TextInputOutcome::Submit => {
+                    self.next_search_match(window, cx);
+                    return;
+                }
+                TextInputOutcome::SubmitPrev => {
+                    self.prev_search_match(window, cx);
+                    return;
+                }
+                TextInputOutcome::Cancel => {
+                    self.close_find_bar(cx);
+                    return;
+                }
+                TextInputOutcome::Changed => {
+                    self.trigger_search(cx);
+                    return;
+                }
+                TextInputOutcome::CursorMoved => {
+                    cx.notify();
+                    return;
+                }
+                TextInputOutcome::Ignored => {}
+            }
+        }
+
+        // 5. Escape closes any open modal/overlay
+        if ks.key == "escape" {
+            if self.settings_open || self.about_open || self.hamburger_open || self.zoom_menu_open {
+                self.close_overlays();
+                cx.notify();
+                return;
+            }
+            if self.toast_message.is_some() {
+                self.toast_message = None;
+                cx.notify();
+                return;
+            }
+        }
+
+        // 6. Reading navigation & zoom keys (when no ctrl/alt modifier)
+        if !ks.modifiers.control && !ks.modifiers.platform && !ks.modifiers.alt {
+            match ks.key.as_str() {
+                "right" | "pagedown" | "space" => self.next_page(window, cx),
+                "left" | "pageup" => self.prev_page(window, cx),
+                "+" | "=" => self.zoom_in(window, cx),
+                "-" => self.zoom_out(window, cx),
+                _ => {
+                    if let Some(ch) = &ks.key_char {
+                        if ch == "+" || ch == "=" {
+                            self.zoom_in(window, cx);
+                        } else if ch == "-" {
+                            self.zoom_out(window, cx);
+                        }
+                    }
+                }
             }
         }
     }
@@ -88,75 +1094,132 @@ impl SumatRustApp {
 
 impl Drop for SumatRustApp {
     fn drop(&mut self) {
-        if let Some(h) = self.doc_handle.take() {
-            self.engine.close(h);
+        self.save_all_sessions();
+        for tab in self.tabs.drain(..) {
+            self.engine.close(tab.doc_handle);
         }
     }
 }
 
 impl Render for SumatRustApp {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Release evicted GPU textures on the UI thread
+        for img in self.pending_drop_images.drain(..) {
+            let _ = window.drop_image(img);
+        }
+
         let t = self.theme;
-        let title = self
-            .doc_meta
-            .as_ref()
-            .map(|m| m.title.clone())
-            .unwrap_or_else(|| "SumatRustPDF".to_string());
+        let titlebar = self.render_titlebar(window, cx);
+        let toolbar = self.render_toolbar(window, cx);
+        let find_bar = if self.find_open {
+            Some(self.render_find_bar(window, cx))
+        } else {
+            None
+        };
+        let sidebar = self.render_sidebar(window, cx);
+        let viewport = self.render_viewport(window, cx);
+        let overlays = self.render_overlays(window, cx);
+        let toast = self.toast_message.clone();
 
         div()
+            .id("sumatrust-root")
+            .track_focus(&self.focus_handle)
+            .relative()
             .flex()
             .flex_col()
             .size_full()
             .bg(t.window_bg)
             .text_color(t.chrome_fg)
-            // Custom titlebar strip
-            .child(
-                div()
-                    .h(px(34.0))
-                    .w_full()
-                    .bg(t.title_bg)
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(div().text_xs().text_color(t.muted_fg).child("GPUI 0.3 + MuPDF")),
+            .on_action(cx.listener(|this, _: &OpenFile, window, cx| {
+                this.open_file_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                if let Some(idx) = this.active_tab {
+                    this.close_tab(idx, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
+                this.cycle_tab(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
+                this.cycle_tab(-1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenFind, _window, cx| {
+                if this.active_tab().is_some() {
+                    this.open_find_bar(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenPalette, _window, cx| {
+                this.open_palette(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMenu, _window, cx| {
+                this.toggle_hamburger(cx);
+            }))
+            .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _window, cx| {
+                if this.resizing_sidebar {
+                    let x = f32::from(ev.position.x);
+                    this.sidebar_width = x.clamp(160.0, 480.0);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    if this.resizing_sidebar {
+                        this.resizing_sidebar = false;
+                        cx.notify();
+                    }
+                }),
             )
-            // 2px accent line
-            .child(div().h(px(2.0)).w_full().bg(t.accent))
-            // Main reading desk
+            .child(titlebar)
+            .child(toolbar)
+            .when_some(find_bar, |el, fb| el.child(fb))
             .child(
                 div()
                     .flex_1()
                     .w_full()
-                    .bg(t.desk_bg)
                     .flex()
-                    .items_center()
-                    .justify_center()
+                    .flex_row()
                     .overflow_hidden()
-                    .p(px(20.0))
-                    .child(if let Some(page_img) = &self.first_page {
-                        div()
-                            .shadow_lg()
-                            .child(
-                                img(ImageSource::Render(Arc::clone(page_img)))
-                                    .object_fit(ObjectFit::Contain)
-                                    .max_w_full()
-                                    .max_h_full(),
-                            )
-                            .into_any_element()
-                    } else {
-                        div()
-                            .text_base()
-                            .text_color(t.muted_fg)
-                            .child(self.status_message.clone())
-                            .into_any_element()
-                    }),
+                    .when_some(sidebar, |el, sb| el.child(sb))
+                    .child(viewport),
             )
+            .when_some(toast, |el, msg| {
+                el.child(
+                    div()
+                        .id("toast-banner")
+                        .absolute()
+                        .bottom(px(16.0))
+                        .right(px(16.0))
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .rounded(px(6.0))
+                        .bg(t.panel_bg)
+                        .border_1()
+                        .border_color(t.accent)
+                        .shadow_md()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .text_xs()
+                        .text_color(t.chrome_fg)
+                        .child(SharedString::from(msg))
+                        .child(
+                            div()
+                                .cursor_pointer()
+                                .text_color(t.muted_fg)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.toast_message = None;
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("✕"),
+                        ),
+                )
+            })
+            .children(overlays)
     }
 }
