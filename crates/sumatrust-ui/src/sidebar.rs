@@ -1,4 +1,5 @@
 use crate::app::SumatRustApp;
+use crate::icons;
 use crate::tabs::SidebarMode;
 use gpui::{
     div, img, prelude::*, px, rgb, AnyElement, Context, FontWeight, ImageSource, MouseButton,
@@ -130,16 +131,21 @@ impl SumatRustApp {
                                     }),
                                 )
                                 .child(if row.has_children {
-                                    let caret = if row.expanded { "▾" } else { "▸" };
+                                    let caret = if row.expanded {
+                                        icons::CHEVRON_DOWN
+                                    } else {
+                                        icons::CHEVRON_RIGHT
+                                    };
                                     div()
                                         .id(("outline-toggle", idx))
-                                        .w(px(16.0))
+                                        .w(px(18.0))
                                         .h(px(18.0))
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_xs()
-                                        .text_color(t.muted_fg)
+                                        .text_color(t.chrome_fg)
+                                        .rounded(px(3.0))
+                                        .hover(move |s| s.bg(t.hover_bg))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(move |this, _ev, _window, cx| {
@@ -150,10 +156,10 @@ impl SumatRustApp {
                                                 }
                                             }),
                                         )
-                                        .child(caret)
+                                        .child(icons::icon(caret, px(14.0), t.chrome_fg))
                                         .into_any_element()
                                 } else {
-                                    div().w(px(16.0)).into_any_element()
+                                    div().w(px(18.0)).into_any_element()
                                 })
                                 .child(
                                     div()

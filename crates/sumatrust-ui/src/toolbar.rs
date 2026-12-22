@@ -1,5 +1,7 @@
 use crate::app::SumatRustApp;
+use crate::icons;
 use crate::tabs::SidebarMode;
+use gpui::Hsla;
 use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window};
 use sumatrust_core::model::{ViewMode, ZoomMode};
 
@@ -57,6 +59,43 @@ impl SumatRustApp {
                 .child(label)
         };
 
+        let icon_btn = |id: &'static str, ic: &'static str, label: &'static str, enabled: bool| {
+            let color: Hsla = if enabled { t.chrome_fg } else { t.muted_fg };
+            div()
+                .id(id)
+                .h(px(26.0))
+                .pl(px(7.0))
+                .pr(px(9.0))
+                .rounded(px(4.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .text_xs()
+                .text_color(color)
+                .when(enabled, |el| {
+                    el.cursor_pointer().hover(move |s| s.bg(t.hover_bg))
+                })
+                .child(icons::icon(ic, px(16.0), color))
+                .child(label)
+        };
+
+        let chevron_btn = |id: &'static str, ic: &'static str, enabled: bool| {
+            let color: Hsla = if enabled { t.chrome_fg } else { t.muted_fg };
+            div()
+                .id(id)
+                .w(px(28.0))
+                .h(px(26.0))
+                .rounded(px(4.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(enabled, |el| {
+                    el.cursor_pointer().hover(move |s| s.bg(t.hover_bg))
+                })
+                .child(icons::icon(ic, px(17.0), color))
+        };
+
         let page_widget: AnyElement = if page_editing && has_tab {
             div()
                 .id("toolbar-page-input")
@@ -109,13 +148,13 @@ impl SumatRustApp {
             .flex()
             .items_center()
             .gap(px(2.0))
-            .child(tool_btn("tb-open", "Open", true).on_mouse_down(
+            .child(icon_btn("tb-open", icons::FOLDER_OPEN, "Open", true).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
                     this.open_file_dialog(window, cx);
                 }),
             ))
-            .child(tool_btn("tb-print", "Print", has_tab).on_mouse_down(
+            .child(icon_btn("tb-print", icons::PRINTER, "Print", has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, _window, cx| {
                     if this.active_tab().is_some() {
@@ -124,14 +163,14 @@ impl SumatRustApp {
                 }),
             ))
             .child(sep())
-            .child(tool_btn("tb-prev", "‹", has_tab).on_mouse_down(
+            .child(chevron_btn("tb-prev", icons::CHEVRON_LEFT, has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
                     this.prev_page(window, cx);
                 }),
             ))
             .child(page_widget)
-            .child(tool_btn("tb-next", "›", has_tab).on_mouse_down(
+            .child(chevron_btn("tb-next", icons::CHEVRON_RIGHT, has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
                     this.next_page(window, cx);
@@ -178,7 +217,11 @@ impl SumatRustApp {
                             )
                     })
                     .child(SharedString::from(zoom_label))
-                    .child(div().text_color(t.muted_fg).child("▾")),
+                    .child(icons::icon(
+                        icons::CHEVRON_DOWN,
+                        px(14.0),
+                        if has_tab { t.chrome_fg } else { t.muted_fg },
+                    )),
             )
             .child(tool_btn("tb-zoom-in", "+", has_tab).on_mouse_down(
                 MouseButton::Left,

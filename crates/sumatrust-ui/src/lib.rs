@@ -1,5 +1,6 @@
 pub mod app;
 pub mod find_bar;
+pub mod icons;
 pub mod palette;
 pub mod settings;
 pub mod sidebar;
