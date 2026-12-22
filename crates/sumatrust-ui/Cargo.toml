@@ -7,5 +7,7 @@ authors.workspace = true
 [dependencies]
 sumatrust-core = { workspace = true }
 sumatrust-engine = { workspace = true }
+sumatrust-win = { workspace = true }
 gpui = { workspace = true }
 image = { workspace = true }
+rfd = { workspace = true }
