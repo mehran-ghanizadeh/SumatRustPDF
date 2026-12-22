@@ -206,7 +206,7 @@ impl SumatRustApp {
                                     cx.notify();
                                 }),
                             )
-                            .child(icons::icon_inherit(icons::INFO_SQUARE, px(16.0))),
+                            .child(icons::icon(icons::INFO_SQUARE, px(16.0), t.chrome_fg)),
                     )
                     .child(
                         div()
@@ -227,7 +227,7 @@ impl SumatRustApp {
                                     window.minimize_window();
                                 }),
                             )
-                            .child(icons::icon_inherit(icons::WINDOW_MINIMIZE, px(16.0))),
+                            .child(icons::icon(icons::WINDOW_MINIMIZE, px(16.0), t.chrome_fg)),
                     )
                     .child(
                         div()
@@ -248,13 +248,14 @@ impl SumatRustApp {
                                     window.zoom_window();
                                 }),
                             )
-                            .child(icons::icon_inherit(
+                            .child(icons::icon(
                                 if is_maximized {
                                     icons::WINDOW_RESTORE
                                 } else {
                                     icons::WINDOW_MAXIMIZE
                                 },
                                 px(16.0),
+                                t.chrome_fg,
                             )),
                     )
                     .child(
@@ -277,7 +278,7 @@ impl SumatRustApp {
                                     window.remove_window();
                                 }),
                             )
-                            .child(icons::icon_inherit(icons::WINDOW_CLOSE, px(16.0))),
+                            .child(icons::icon(icons::WINDOW_CLOSE, px(16.0), t.chrome_fg)),
                     ),
             );
 
