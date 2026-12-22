@@ -8,6 +8,14 @@ authors.workspace = true
 name = "SumatRustPDF"
 path = "src/main.rs"
 
+[package.metadata.winresource]
+ProductName = "SumatRustPDF"
+FileDescription = "SumatRustPDF document reader"
+OriginalFilename = "SumatRustPDF.exe"
+
+[build-dependencies]
+winresource = "0.1"
+
 [dependencies]
 sumatrust-core = { workspace = true }
 sumatrust-engine = { workspace = true }
