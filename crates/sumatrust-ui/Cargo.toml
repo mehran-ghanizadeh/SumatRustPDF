@@ -1,0 +1,11 @@
+[package]
+name = "sumatrust-ui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+sumatrust-core = { workspace = true }
+sumatrust-engine = { workspace = true }
+gpui = { workspace = true }
+image = { workspace = true }

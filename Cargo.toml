@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/sumatrust-core",
+    "crates/sumatrust-engine",
+    "crates/sumatrust-win",
+    "crates/sumatrust-ui",
+    "crates/sumatrust-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Mehran Ghanizadeh"]
+
+[workspace.dependencies]
+sumatrust-core = { path = "crates/sumatrust-core" }
+sumatrust-engine = { path = "crates/sumatrust-engine" }
+sumatrust-win = { path = "crates/sumatrust-win" }
+sumatrust-ui = { path = "crates/sumatrust-ui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+mupdf = { version = "0.8.0", default-features = false, features = ["base14-fonts", "html", "epub", "xps", "cbz", "svg"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

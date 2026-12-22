@@ -1,0 +1,10 @@
+[package]
+name = "sumatrust-engine"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+sumatrust-core = { workspace = true }
+mupdf = { workspace = true }
+thiserror = { workspace = true }

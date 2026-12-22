@@ -1,0 +1,17 @@
+[package]
+name = "sumatrust-app"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "SumatRustPDF"
+path = "src/main.rs"
+
+[dependencies]
+sumatrust-core = { workspace = true }
+sumatrust-engine = { workspace = true }
+sumatrust-ui = { workspace = true }
+sumatrust-win = { workspace = true }
+gpui = { workspace = true }
+gpui_platform = { workspace = true }
