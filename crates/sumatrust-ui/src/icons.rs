@@ -22,6 +22,15 @@ const ICONS: &[(&str, &[u8])] = &[
     icon_asset!("chevron-right.svg"),
     icon_asset!("chevron-down.svg"),
     icon_asset!("chevron-up.svg"),
+    icon_asset!("minus.svg"),
+    icon_asset!("plus.svg"),
+    icon_asset!("rotate-ccw.svg"),
+    icon_asset!("rotate-cw.svg"),
+    icon_asset!("info-square.svg"),
+    icon_asset!("window-minimize.svg"),
+    icon_asset!("window-maximize.svg"),
+    icon_asset!("window-restore.svg"),
+    icon_asset!("window-close.svg"),
 ];
 
 pub const FOLDER_OPEN: &str = "icons/folder-open.svg";
@@ -32,6 +41,15 @@ pub const CHEVRON_LEFT: &str = "icons/chevron-left.svg";
 pub const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
 pub const CHEVRON_DOWN: &str = "icons/chevron-down.svg";
 pub const CHEVRON_UP: &str = "icons/chevron-up.svg";
+pub const MINUS: &str = "icons/minus.svg";
+pub const PLUS: &str = "icons/plus.svg";
+pub const ROTATE_CCW: &str = "icons/rotate-ccw.svg";
+pub const ROTATE_CW: &str = "icons/rotate-cw.svg";
+pub const INFO_SQUARE: &str = "icons/info-square.svg";
+pub const WINDOW_MINIMIZE: &str = "icons/window-minimize.svg";
+pub const WINDOW_MAXIMIZE: &str = "icons/window-maximize.svg";
+pub const WINDOW_RESTORE: &str = "icons/window-restore.svg";
+pub const WINDOW_CLOSE: &str = "icons/window-close.svg";
 
 /// Asset source backed by icons compiled into the executable.
 pub struct EmbeddedAssets;
@@ -63,6 +81,12 @@ pub fn icon(path: &'static str, size: Pixels, color: Hsla) -> Svg {
         .text_color(color)
 }
 
+/// Square SVG icon that inherits its color from the parent element's text color,
+/// so parent hover styles (e.g. the close button turning white) apply to it.
+pub fn icon_inherit(path: &'static str, size: Pixels) -> Svg {
+    svg().path(path).flex_none().w(size).h(size)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +103,15 @@ mod tests {
             CHEVRON_RIGHT,
             CHEVRON_DOWN,
             CHEVRON_UP,
+            MINUS,
+            PLUS,
+            ROTATE_CCW,
+            ROTATE_CW,
+            INFO_SQUARE,
+            WINDOW_MINIMIZE,
+            WINDOW_MAXIMIZE,
+            WINDOW_RESTORE,
+            WINDOW_CLOSE,
         ] {
             let data = assets
                 .load(path)
@@ -89,6 +122,6 @@ mod tests {
             assert!(text.contains("stroke="), "{path}");
         }
         assert!(assets.load("icons/missing.svg").unwrap().is_none());
-        assert_eq!(assets.list("icons/").unwrap().len(), 8);
+        assert_eq!(assets.list("icons/").unwrap().len(), 17);
     }
 }

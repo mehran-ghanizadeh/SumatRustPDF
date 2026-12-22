@@ -1,4 +1,5 @@
 use crate::app::SumatRustApp;
+use crate::icons;
 use gpui::{
     div, prelude::*, px, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
     WindowControlArea,
@@ -205,7 +206,7 @@ impl SumatRustApp {
                                     cx.notify();
                                 }),
                             )
-                            .child("?"),
+                            .child(icons::icon_inherit(icons::INFO_SQUARE, px(16.0))),
                     )
                     .child(
                         div()
@@ -226,7 +227,7 @@ impl SumatRustApp {
                                     window.minimize_window();
                                 }),
                             )
-                            .child("─"),
+                            .child(icons::icon_inherit(icons::WINDOW_MINIMIZE, px(16.0))),
                     )
                     .child(
                         div()
@@ -247,7 +248,14 @@ impl SumatRustApp {
                                     window.zoom_window();
                                 }),
                             )
-                            .child(if is_maximized { "❐" } else { "□" }),
+                            .child(icons::icon_inherit(
+                                if is_maximized {
+                                    icons::WINDOW_RESTORE
+                                } else {
+                                    icons::WINDOW_MAXIMIZE
+                                },
+                                px(16.0),
+                            )),
                     )
                     .child(
                         div()
@@ -269,7 +277,7 @@ impl SumatRustApp {
                                     window.remove_window();
                                 }),
                             )
-                            .child("✕"),
+                            .child(icons::icon_inherit(icons::WINDOW_CLOSE, px(16.0))),
                     ),
             );
 

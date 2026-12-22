@@ -42,23 +42,6 @@ impl SumatRustApp {
                 .bg(t.hairline)
         };
 
-        let tool_btn = |id: &'static str, label: &'static str, enabled: bool| {
-            div()
-                .id(id)
-                .h(px(26.0))
-                .px(px(8.0))
-                .rounded(px(4.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .text_color(if enabled { t.chrome_fg } else { t.muted_fg })
-                .when(enabled, |el| {
-                    el.cursor_pointer().hover(move |s| s.bg(t.hover_bg))
-                })
-                .child(label)
-        };
-
         let icon_btn = |id: &'static str, ic: &'static str, label: &'static str, enabled: bool| {
             let color: Hsla = if enabled { t.chrome_fg } else { t.muted_fg };
             div()
@@ -194,7 +177,7 @@ impl SumatRustApp {
                 }),
             ))
             .child(sep())
-            .child(tool_btn("tb-zoom-out", "−", has_tab).on_mouse_down(
+            .child(chevron_btn("tb-zoom-out", icons::MINUS, has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
                     this.zoom_out(window, cx);
@@ -255,20 +238,20 @@ impl SumatRustApp {
                         ))
                     }),
             )
-            .child(tool_btn("tb-zoom-in", "+", has_tab).on_mouse_down(
+            .child(chevron_btn("tb-zoom-in", icons::PLUS, has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
                     this.zoom_in(window, cx);
                 }),
             ))
             .child(sep())
-            .child(tool_btn("tb-rot-ccw", "↺", has_tab).on_mouse_down(
+            .child(chevron_btn("tb-rot-ccw", icons::ROTATE_CCW, has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
                     this.rotate_ccw(window, cx);
                 }),
             ))
-            .child(tool_btn("tb-rot-cw", "↻", has_tab).on_mouse_down(
+            .child(chevron_btn("tb-rot-cw", icons::ROTATE_CW, has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
                     this.rotate_cw(window, cx);
