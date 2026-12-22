@@ -206,7 +206,7 @@ impl SumatRustApp {
                                     cx.notify();
                                 }),
                             )
-                            .child(icons::icon(icons::INFO_SQUARE, px(16.0), t.chrome_fg)),
+                            .child(icons::icon(icons::INFO_SQUARE, px(15.0), t.chrome_fg)),
                     )
                     .child(
                         div()
