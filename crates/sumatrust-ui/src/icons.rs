@@ -16,6 +16,8 @@ macro_rules! icon_asset {
 const ICONS: &[(&str, &[u8])] = &[
     icon_asset!("folder-open.svg"),
     icon_asset!("printer.svg"),
+    icon_asset!("search.svg"),
+    icon_asset!("settings.svg"),
     icon_asset!("chevron-left.svg"),
     icon_asset!("chevron-right.svg"),
     icon_asset!("chevron-down.svg"),
@@ -24,6 +26,8 @@ const ICONS: &[(&str, &[u8])] = &[
 
 pub const FOLDER_OPEN: &str = "icons/folder-open.svg";
 pub const PRINTER: &str = "icons/printer.svg";
+pub const SEARCH: &str = "icons/search.svg";
+pub const SETTINGS: &str = "icons/settings.svg";
 pub const CHEVRON_LEFT: &str = "icons/chevron-left.svg";
 pub const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
 pub const CHEVRON_DOWN: &str = "icons/chevron-down.svg";
@@ -69,6 +73,8 @@ mod tests {
         for path in [
             FOLDER_OPEN,
             PRINTER,
+            SEARCH,
+            SETTINGS,
             CHEVRON_LEFT,
             CHEVRON_RIGHT,
             CHEVRON_DOWN,
@@ -83,6 +89,6 @@ mod tests {
             assert!(text.contains("stroke="), "{path}");
         }
         assert!(assets.load("icons/missing.svg").unwrap().is_none());
-        assert_eq!(assets.list("icons/").unwrap().len(), 6);
+        assert_eq!(assets.list("icons/").unwrap().len(), 8);
     }
 }

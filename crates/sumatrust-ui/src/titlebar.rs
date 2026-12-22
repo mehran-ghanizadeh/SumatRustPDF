@@ -155,6 +155,38 @@ impl SumatRustApp {
                     .items_center()
                     .child(
                         div()
+                            .id("caption-commands")
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .mr(px(4.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(t.muted_fg)
+                            .hover(move |s| s.bg(t.hover_bg).text_color(t.chrome_fg))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_palette(cx);
+                                }),
+                            )
+                            .child("Commands")
+                            .child(
+                                div()
+                                    .px(px(4.0))
+                                    .py(px(1.0))
+                                    .rounded(px(3.0))
+                                    .bg(t.surface_elevated)
+                                    .text_color(t.chrome_fg)
+                                    .child("Ctrl+K"),
+                            ),
+                    )
+                    .child(
+                        div()
                             .id("caption-about")
                             .w(px(38.0))
                             .h_full()
