@@ -1,0 +1,7 @@
+[build]
+target-dir = "E:/cargo-targets/SumatRustPDF"
+
+[env]
+LIBCLANG_PATH = "C:\\Users\\m.ghanizadeh\\AppData\\Local\\libclang"
+MUPDF_MSVC_PLATFORM_TOOLSET = "v145"
+BINDGEN_EXTRA_CLANG_ARGS = '-I"C:\Program Files\Microsoft Visual Studio\18\Insiders\VC\Tools\MSVC\14.52.37025\include" -I"C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0\ucrt" -I"C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0\shared" -I"C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0\um" -include "D:\Projects\byAI\SumatRustPDF\.cargo\bindgen-shim\max_align_t.h"'

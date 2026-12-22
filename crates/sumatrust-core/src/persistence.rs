@@ -1,0 +1,207 @@
+use crate::model::{AccentPreset, RenderMode, ViewState};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Returns the per-user data directory: `%APPDATA%\SumatRustPDF` on Windows.
+pub fn app_data_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            return PathBuf::from(appdata).join("SumatRustPDF");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home).join(".config").join("SumatRustPDF");
+    }
+    PathBuf::from("SumatRustPDF-data")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppSettings {
+    #[serde(default = "default_accent")]
+    pub accent_color: String,
+    #[serde(default)]
+    pub page_theme: RenderMode,
+}
+
+fn default_accent() -> String {
+    AccentPreset::DEFAULT_HEX.to_string()
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            accent_color: default_accent(),
+            page_theme: RenderMode::Original,
+        }
+    }
+}
+
+/// Persists `settings.json` in the given storage directory.
+#[derive(Debug, Clone)]
+pub struct SettingsStore {
+    path: PathBuf,
+}
+
+impl SettingsStore {
+    pub fn new(storage_dir: impl AsRef<Path>) -> Self {
+        Self {
+            path: storage_dir.as_ref().join("settings.json"),
+        }
+    }
+
+    pub fn load(&self) -> AppSettings {
+        let Ok(text) = fs::read_to_string(&self.path) else {
+            return AppSettings::default();
+        };
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn save(&self, settings: &AppSettings) -> std::io::Result<()> {
+        write_json_atomic(&self.path, settings)
+    }
+}
+
+/// Capped, most-recent-first list of opened file paths (`recent.json`).
+#[derive(Debug, Clone)]
+pub struct RecentFilesService {
+    path: PathBuf,
+    max: usize,
+}
+
+impl RecentFilesService {
+    pub const DEFAULT_MAX: usize = 12;
+
+    pub fn new(storage_dir: impl AsRef<Path>, max: usize) -> Self {
+        Self {
+            path: storage_dir.as_ref().join("recent.json"),
+            max: max.max(1),
+        }
+    }
+
+    pub fn get(&self) -> Vec<String> {
+        let Ok(text) = fs::read_to_string(&self.path) else {
+            return Vec::new();
+        };
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn add(&self, file_path: &str) -> std::io::Result<Vec<String>> {
+        let mut list = self.get();
+        list.retain(|p| !p.eq_ignore_ascii_case(file_path));
+        list.insert(0, file_path.to_string());
+        list.truncate(self.max);
+        write_json_atomic(&self.path, &list)?;
+        Ok(list)
+    }
+}
+
+/// Remembers the last `ViewState` per file path (`session.json`).
+#[derive(Debug, Clone)]
+pub struct SessionService {
+    path: PathBuf,
+}
+
+impl SessionService {
+    pub fn new(storage_dir: impl AsRef<Path>) -> Self {
+        Self {
+            path: storage_dir.as_ref().join("session.json"),
+        }
+    }
+
+    fn load_map(&self) -> HashMap<String, ViewState> {
+        let Ok(text) = fs::read_to_string(&self.path) else {
+            return HashMap::new();
+        };
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn get(&self, file_path: &str) -> Option<ViewState> {
+        self.load_map().remove(file_path)
+    }
+
+    pub fn save(&self, file_path: &str, state: &ViewState) -> std::io::Result<()> {
+        let mut map = self.load_map();
+        map.insert(file_path.to_string(), state.clone());
+        write_json_atomic(&self.path, &map)
+    }
+}
+
+fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(value)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json)?;
+    fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Rotation, ViewMode, ZoomMode};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "sumatrust_test_{}_{}",
+            name,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let dir = temp_dir("settings");
+        let store = SettingsStore::new(&dir);
+        assert_eq!(store.load(), AppSettings::default());
+
+        let updated = AppSettings {
+            accent_color: "#E08E2B".to_string(),
+            page_theme: RenderMode::Calculator,
+        };
+        store.save(&updated).unwrap();
+        assert_eq!(store.load(), updated);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_files_dedupes_case_insensitively_and_caps() {
+        let dir = temp_dir("recent");
+        let svc = RecentFilesService::new(&dir, 3);
+        svc.add("C:\\a.pdf").unwrap();
+        svc.add("C:\\b.pdf").unwrap();
+        svc.add("C:\\c.pdf").unwrap();
+        svc.add("C:\\d.pdf").unwrap();
+        assert_eq!(svc.get(), vec!["C:\\d.pdf", "C:\\c.pdf", "C:\\b.pdf"]);
+
+        svc.add("c:\\B.PDF").unwrap();
+        assert_eq!(svc.get(), vec!["c:\\B.PDF", "C:\\d.pdf", "C:\\c.pdf"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_round_trip() {
+        let dir = temp_dir("session");
+        let svc = SessionService::new(&dir);
+        assert!(svc.get("C:\\doc.pdf").is_none());
+
+        let st = ViewState {
+            current_page: 7,
+            zoom_mode: ZoomMode::Custom,
+            custom_zoom: 1.5,
+            rotation: Rotation::Deg90,
+            view_mode: ViewMode::SinglePage,
+            scroll_offset: 340.5,
+        };
+        svc.save("C:\\doc.pdf", &st).unwrap();
+        assert_eq!(svc.get("C:\\doc.pdf"), Some(st));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
