@@ -23,6 +23,7 @@ pub enum PaletteCommand {
     ViewSinglePage,
     PageTheme(RenderMode),
     OpenSettings,
+    ToggleAppTheme,
     PrintDocument,
     About,
     Exit,
@@ -206,6 +207,12 @@ pub fn build_palette_items(recent_files: &[String], has_open_tab: bool) -> Vec<P
         category: "App",
         shortcut: "",
         command: PaletteCommand::About,
+    });
+    items.push(PaletteItem {
+        title: "Toggle Light / Dark Theme".into(),
+        category: "App",
+        shortcut: "",
+        command: PaletteCommand::ToggleAppTheme,
     });
     items.push(PaletteItem {
         title: "Exit SumatRustPDF".into(),

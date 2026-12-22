@@ -420,6 +420,57 @@ impl SumatRustApp {
                             .child("✕"),
                     ),
             )
+            .child({
+                use sumatrust_core::persistence::AppTheme;
+                let current_app_theme = self.settings.app_theme;
+                let theme_pill = |id: &'static str, label: &'static str, value: AppTheme| {
+                    let active = current_app_theme == value;
+                    div()
+                        .id(id)
+                        .h(px(26.0))
+                        .px(px(14.0))
+                        .rounded(px(4.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_xs()
+                        .bg(if active { t.accent } else { t.input_bg })
+                        .text_color(if active { t.accent_fg } else { t.chrome_fg })
+                        .when(!active, |el| el.hover(move |s| s.bg(t.hover_bg)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _window, cx| {
+                                this.set_app_theme(value, cx);
+                            }),
+                        )
+                        .child(label)
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.muted_fg)
+                            .child("THEME"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .p(px(2.0))
+                            .rounded(px(5.0))
+                            .bg(t.input_bg)
+                            .border_1()
+                            .border_color(t.hairline)
+                            .child(theme_pill("settings-theme-dark", "Dark", AppTheme::Dark))
+                            .child(theme_pill("settings-theme-light", "Light", AppTheme::Light)),
+                    )
+            })
             .child(
                 div()
                     .flex()
