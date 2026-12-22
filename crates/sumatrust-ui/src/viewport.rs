@@ -1,7 +1,7 @@
 use crate::app::SumatRustApp;
 use crate::tabs::PageRenderKey;
 use gpui::{
-    div, img, prelude::*, px, rgb, rgba, AnyElement, Context, FontWeight, ImageSource, MouseButton,
+    div, img, prelude::*, px, rgb, AnyElement, Context, FontWeight, ImageSource, MouseButton,
     ObjectFit, ScrollDelta, SharedString, Window,
 };
 use std::path::Path;
@@ -240,7 +240,7 @@ impl SumatRustApp {
                                 .w(px(lw as f32))
                                 .h(px(lh as f32))
                                 .cursor_pointer()
-                                .hover(|s| s.bg(rgba(0x3574C728)))
+                                .hover(|s| s.bg(t.accent.opacity(0.16)))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _ev, window, cx| match &target {
@@ -275,7 +275,7 @@ impl SumatRustApp {
                     .w(px(6.0))
                     .h(px(thumb_h as f32))
                     .rounded(px(3.0))
-                    .bg(rgba(0xE8E8EC44)),
+                    .bg(t.muted_fg.opacity(0.45)),
             );
         }
 

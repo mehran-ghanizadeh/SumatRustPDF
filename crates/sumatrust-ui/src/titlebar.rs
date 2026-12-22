@@ -109,10 +109,13 @@ impl SumatRustApp {
                 .when(self.tabs.is_empty(), |el| {
                     el.child(
                         div()
-                            .text_xs()
+                            .flex()
+                            .items_center()
+                            .text_size(px(16.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.muted_fg)
-                            .child("SumatRustPDF"),
+                            .child(div().text_color(t.chrome_fg).child("Sumat"))
+                            .child(div().text_color(t.accent).child("Rust"))
+                            .child(div().text_color(t.chrome_fg).child("PDF")),
                     )
                 }),
         );

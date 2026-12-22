@@ -18,12 +18,21 @@ pub fn app_data_dir() -> PathBuf {
     PathBuf::from("SumatRustPDF-data")
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AppTheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default = "default_accent")]
     pub accent_color: String,
     #[serde(default)]
     pub page_theme: RenderMode,
+    #[serde(default)]
+    pub app_theme: AppTheme,
 }
 
 fn default_accent() -> String {
@@ -35,6 +44,7 @@ impl Default for AppSettings {
         Self {
             accent_color: default_accent(),
             page_theme: RenderMode::Original,
+            app_theme: AppTheme::Dark,
         }
     }
 }
@@ -165,6 +175,7 @@ mod tests {
         let updated = AppSettings {
             accent_color: "#E08E2B".to_string(),
             page_theme: RenderMode::Calculator,
+            app_theme: AppTheme::Dark,
         };
         store.save(&updated).unwrap();
         assert_eq!(store.load(), updated);
@@ -203,5 +214,24 @@ mod tests {
         svc.save("C:\\doc.pdf", &st).unwrap();
         assert_eq!(svc.get("C:\\doc.pdf"), Some(st));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_theme_round_trips_and_legacy_defaults_to_dark() {
+        let light = AppSettings {
+            accent_color: "#3574C7".to_string(),
+            page_theme: RenderMode::Original,
+            app_theme: AppTheme::Light,
+        };
+        let json = serde_json::to_string(&light).unwrap();
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.app_theme, AppTheme::Light);
+        assert_eq!(back, light);
+
+        let legacy: AppSettings =
+            serde_json::from_str(r##"{"accent_color":"#3574C7","page_theme":"Original"}"##).unwrap();
+        assert_eq!(legacy.app_theme, AppTheme::Dark);
+        let empty: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.app_theme, AppTheme::Dark);
     }
 }

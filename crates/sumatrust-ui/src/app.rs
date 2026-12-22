@@ -99,7 +99,7 @@ impl SumatRustApp {
         let session_service = SessionService::new(&data_dir);
 
         let settings = settings_store.load();
-        let theme = Theme::from_accent_hex(&settings.accent_color);
+        let theme = Theme::build(settings.app_theme, &settings.accent_color);
         let recent_files = recent_service.get();
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -568,9 +568,28 @@ impl SumatRustApp {
 
     pub(crate) fn set_accent_color(&mut self, hex: &str, cx: &mut Context<Self>) {
         self.settings.accent_color = hex.to_string();
-        self.theme = Theme::from_accent_hex(hex);
+        self.theme = Theme::build(self.settings.app_theme, hex);
         let _ = self.settings_store.save(&self.settings);
         cx.notify();
+    }
+
+    pub(crate) fn set_app_theme(&mut self, theme: sumatrust_core::persistence::AppTheme, cx: &mut Context<Self>) {
+        if self.settings.app_theme == theme {
+            return;
+        }
+        self.settings.app_theme = theme;
+        self.theme = Theme::build(theme, &self.settings.accent_color);
+        let _ = self.settings_store.save(&self.settings);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_app_theme(&mut self, cx: &mut Context<Self>) {
+        use sumatrust_core::persistence::AppTheme;
+        let next = match self.settings.app_theme {
+            AppTheme::Dark => AppTheme::Light,
+            AppTheme::Light => AppTheme::Dark,
+        };
+        self.set_app_theme(next, cx);
     }
 
     pub(crate) fn set_page_theme(
@@ -1071,6 +1090,7 @@ impl SumatRustApp {
                 self.set_view_mode(ViewMode::SinglePage, window, cx)
             }
             PaletteCommand::PageTheme(mode) => self.set_page_theme(mode, window, cx),
+            PaletteCommand::ToggleAppTheme => self.toggle_app_theme(cx),
             PaletteCommand::OpenSettings => {
                 self.close_overlays();
                 self.settings_open = true;
