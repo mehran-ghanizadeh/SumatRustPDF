@@ -20,11 +20,13 @@ impl SumatRustApp {
             .flex_1()
             .h_full()
             .flex()
-            .items_end()
             .gap(px(2.0))
             .overflow_hidden()
-            .pt(px(4.0))
-            .px(px(4.0));
+            // Tabs sit on the bottom edge; with no tabs the brand text is centered instead.
+            .when(!self.tabs.is_empty(), |el| {
+                el.items_end().pt(px(4.0)).px(px(4.0))
+            })
+            .when(self.tabs.is_empty(), |el| el.items_center());
 
         for (idx, tab) in self.tabs.iter().enumerate() {
             let is_active = active_idx == Some(idx);
@@ -105,7 +107,9 @@ impl SumatRustApp {
                 .window_control_area(WindowControlArea::Drag)
                 .flex()
                 .items_center()
-                .px(px(10.0))
+                .when(!self.tabs.is_empty(), |el| el.px(px(10.0)))
+                // Brand text sits snug beside the hamburger button.
+                .when(self.tabs.is_empty(), |el| el.pl(px(6.0)).pr(px(10.0)))
                 .when(self.tabs.is_empty(), |el| {
                     el.child(
                         div()
