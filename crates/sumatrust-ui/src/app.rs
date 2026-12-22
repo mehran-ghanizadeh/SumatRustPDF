@@ -27,6 +27,7 @@ actions!(
         OpenFind,
         OpenPalette,
         ToggleMenu,
+        PrintDocument,
     ]
 );
 
@@ -39,6 +40,7 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
         KeyBinding::new("ctrl-f", OpenFind, None),
         KeyBinding::new("ctrl-k", OpenPalette, None),
+        KeyBinding::new("ctrl-p", PrintDocument, None),
         KeyBinding::new("f10", ToggleMenu, None),
     ]);
 }
@@ -79,6 +81,9 @@ pub struct SumatRustApp {
     pub(crate) page_jump_input: TextInputState,
     pub(crate) pending_drop_images: Vec<Arc<RenderImage>>,
     pub(crate) toast_message: Option<String>,
+    pub(crate) assoc_registered: bool,
+    pub(crate) assoc_status: Option<String>,
+    pub(crate) printing: bool,
 }
 
 impl SumatRustApp {
@@ -128,7 +133,11 @@ impl SumatRustApp {
             page_jump_input: TextInputState::new(),
             pending_drop_images: Vec::new(),
             toast_message: None,
+            assoc_registered: sumatrust_win::file_assoc::is_registered(),
+            assoc_status: None,
+            printing: false,
         };
+        sumatrust_win::jump_list::rebuild(app.recent_files.clone());
 
         if let Some(path) = initial_file {
             app.open_path(path, None, window, cx);
@@ -297,6 +306,8 @@ impl SumatRustApp {
                 if let Ok(updated) = self.recent_service.add(&path_str) {
                     self.recent_files = updated;
                 }
+                sumatrust_win::app_id::add_to_recent_docs(path);
+                sumatrust_win::jump_list::rebuild(self.recent_files.clone());
 
                 self.load_outline_async(tab_id, handle, cx);
                 cx.notify();
@@ -579,11 +590,140 @@ impl SumatRustApp {
         cx.notify();
     }
 
-    pub(crate) fn print_active_document(&mut self, cx: &mut Context<Self>) {
-        let _available = sumatrust_win::print::is_available();
-        self.toast_message =
-            Some("Native Windows printing will be enabled in Phase 5.".to_string());
+    /// Opens a document forwarded from the shell, drag-and-drop, or another instance.
+    pub fn open_external_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_path(path, None, window, cx);
+    }
+
+    /// Entry point for printing (Ctrl+P, toolbar, palette, /print).
+    pub fn request_print(&mut self, cx: &mut Context<Self>) {
+        self.print_active_document(cx);
+    }
+
+    /// Listens for secondary instances that forward their file paths over the named pipe.
+    pub fn listen_for_forwarded_instances(
+        &mut self,
+        rx: std::sync::mpsc::Receiver<sumatrust_win::single_instance::InstanceMessage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
+            loop {
+                let rx_for_wait = std::sync::Arc::clone(&rx);
+                let msg = cx
+                    .background_executor()
+                    .spawn(async move { rx_for_wait.lock().ok().and_then(|r| r.recv().ok()) })
+                    .await;
+                let Some(msg) = msg else {
+                    break;
+                };
+                let updated = window_handle.update(cx, |_view, window, cx| {
+                    let _ = this.update(cx, |app, cx| {
+                        app.close_overlays();
+                        for path in &msg.files {
+                            app.open_path(path, None, window, cx);
+                        }
+                        if msg.print && !msg.files.is_empty() {
+                            app.print_active_document(cx);
+                        }
+                        window.activate_window();
+                        cx.notify();
+                    });
+                });
+                if updated.is_err() {
+                    break;
+                }
+                sumatrust_win::single_instance::focus_own_window();
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn toggle_file_associations(&mut self, cx: &mut Context<Self>) {
+        let result = if self.assoc_registered {
+            sumatrust_win::file_assoc::unregister_file_associations()
+        } else {
+            sumatrust_win::file_assoc::register_file_associations()
+        };
+        self.assoc_registered = sumatrust_win::file_assoc::is_registered();
+        self.assoc_status = Some(match result {
+            Ok(()) if self.assoc_registered => {
+                "Registered for the current user. Use Windows Default apps to choose SumatRustPDF as default.".to_string()
+            }
+            Ok(()) => "File associations removed for the current user.".to_string(),
+            Err(e) => format!("Could not update file associations: {e}"),
+        });
+        sumatrust_win::jump_list::rebuild(self.recent_files.clone());
         cx.notify();
+    }
+
+    pub(crate) fn print_active_document(&mut self, cx: &mut Context<Self>) {
+        if self.printing {
+            self.toast_message = Some("A print job is already in progress.".to_string());
+            cx.notify();
+            return;
+        }
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if !sumatrust_win::print::is_available() {
+            self.toast_message = Some("Printing is only available on Windows.".to_string());
+            cx.notify();
+            return;
+        }
+        let handle = tab.doc_handle;
+        let page_count = tab.page_count;
+        let current_page = tab.view_state.current_page;
+        let rotation = tab.view_state.rotation;
+        let title = tab.title.clone();
+        let engine = Arc::clone(&self.engine);
+        self.printing = true;
+        self.toast_message = Some("Opening the print dialog…".to_string());
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    sumatrust_win::print::print_with_dialog(
+                        &title,
+                        page_count,
+                        current_page,
+                        |page, scale| {
+                            engine
+                                .render_page(
+                                    handle,
+                                    RenderRequest {
+                                        page,
+                                        scale,
+                                        rotation,
+                                        mode: RenderMode::Original,
+                                        // Never treated as stale by viewport generation bumps.
+                                        generation: u64::MAX,
+                                    },
+                                )
+                                .map(|r| (r.width, r.height, r.bgra))
+                                .map_err(|e| e.to_string())
+                        },
+                    )
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.printing = false;
+                app.toast_message = match outcome {
+                    sumatrust_win::print::PrintOutcome::Printed { pages } => {
+                        Some(format!("Sent {pages} page(s) to the printer."))
+                    }
+                    sumatrust_win::print::PrintOutcome::Cancelled => None,
+                    sumatrust_win::print::PrintOutcome::Failed(e) => Some(format!("Print failed: {e}")),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn save_tab_session(&self, idx: usize) {
@@ -1154,6 +1294,25 @@ impl Render for SumatRustApp {
             }))
             .on_action(cx.listener(|this, _: &ToggleMenu, _window, cx| {
                 this.toggle_hamburger(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrintDocument, _window, cx| {
+                this.print_active_document(cx);
+            }))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                let supported: Vec<PathBuf> = paths
+                    .paths()
+                    .iter()
+                    .filter(|p| sumatrust_win::is_supported_document(p))
+                    .cloned()
+                    .collect();
+                if supported.is_empty() {
+                    this.toast_message =
+                        Some("Drop a PDF, EPUB, XPS, CBZ, or FB2 file to open it.".to_string());
+                }
+                for p in supported {
+                    this.open_path(&p, None, window, cx);
+                }
+                cx.notify();
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _window, cx| {

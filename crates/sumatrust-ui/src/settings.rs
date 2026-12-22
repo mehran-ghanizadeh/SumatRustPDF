@@ -447,6 +447,74 @@ impl SumatRustApp {
             .child(
                 div()
                     .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.muted_fg)
+                            .child("FILE ASSOCIATIONS (CURRENT USER)"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .id("settings-assoc-toggle")
+                                    .h(px(30.0))
+                                    .px(px(12.0))
+                                    .rounded(px(5.0))
+                                    .bg(t.surface_elevated)
+                                    .border_1()
+                                    .border_color(t.hairline)
+                                    .flex()
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(t.chrome_fg)
+                                    .hover(move |st| st.border_color(t.accent))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, _window, cx| {
+                                            this.toggle_file_associations(cx);
+                                        }),
+                                    )
+                                    .child(if self.assoc_registered {
+                                        "Unregister File Associations (Current User)"
+                                    } else {
+                                        "Register File Associations (Current User)"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if self.assoc_registered {
+                                        t.accent
+                                    } else {
+                                        t.muted_fg
+                                    })
+                                    .child(if self.assoc_registered {
+                                        "Registered"
+                                    } else {
+                                        "Not registered"
+                                    }),
+                            ),
+                    )
+                    .when_some(self.assoc_status.clone(), |el, status| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(t.muted_fg)
+                                .child(SharedString::from(status)),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
                     .justify_end()
                     .pt(px(6.0))
                     .child(

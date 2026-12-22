@@ -1,10 +1,13 @@
-/// Parsed command-line launch intent (matches SumatraloniaPDF).
+/// Parsed command-line launch intent (matches SumatraloniaPDF, plus --register/--unregister).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CommandLineArgs {
     pub file_path: Option<String>,
+    /// All non-switch arguments (documents to open), in order.
+    pub file_paths: Vec<String>,
     pub print: bool,
     pub new_window: bool,
     pub register: bool,
+    pub unregister: bool,
 }
 
 impl CommandLineArgs {
@@ -16,14 +19,21 @@ impl CommandLineArgs {
         let mut out = Self::default();
         for arg in args {
             let s = arg.as_ref();
-            if s.eq_ignore_ascii_case("/print") {
+            let switch = s.trim_start_matches(['/', '-']).to_ascii_lowercase();
+            let is_switch = s.starts_with('/') || s.starts_with("--");
+            if is_switch && switch == "print" {
                 out.print = true;
-            } else if s.eq_ignore_ascii_case("/newwindow") {
+            } else if is_switch && switch == "newwindow" {
                 out.new_window = true;
-            } else if s.eq_ignore_ascii_case("/register") {
+            } else if is_switch && switch == "register" {
                 out.register = true;
-            } else if !s.starts_with('/') && out.file_path.is_none() {
-                out.file_path = Some(s.to_string());
+            } else if is_switch && switch == "unregister" {
+                out.unregister = true;
+            } else if !is_switch {
+                out.file_paths.push(s.to_string());
+                if out.file_path.is_none() {
+                    out.file_path = Some(s.to_string());
+                }
             }
         }
         out
@@ -48,5 +58,14 @@ mod tests {
         let a = CommandLineArgs::parse(["/register"]);
         assert!(a.register);
         assert!(a.file_path.is_none());
+    }
+
+    #[test]
+    fn parses_dash_register_unregister_and_multiple_files() {
+        let a = CommandLineArgs::parse(["--unregister"]);
+        assert!(a.unregister);
+        let b = CommandLineArgs::parse(["--register", "a.pdf", "b.epub"]);
+        assert!(b.register);
+        assert_eq!(b.file_paths, vec!["a.pdf".to_string(), "b.epub".to_string()]);
     }
 }
