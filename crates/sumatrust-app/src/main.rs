@@ -55,7 +55,9 @@ fn main() {
     let print_on_start = cli.print;
     let engine: Arc<dyn DocEngine> = Arc::new(MuPdfEngine::new());
 
-    gpui_platform::application().run(move |cx: &mut App| {
+    gpui_platform::application()
+        .with_assets(sumatrust_ui::icons::EmbeddedAssets)
+        .run(move |cx: &mut App| {
         register_keybindings(cx);
 
         let bounds = Bounds::centered(None, size(px(1240.0), px(880.0)), cx);

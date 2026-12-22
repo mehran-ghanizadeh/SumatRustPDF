@@ -1,4 +1,5 @@
 use crate::app::SumatRustApp;
+use crate::icons;
 use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window};
 
 impl SumatRustApp {
@@ -103,7 +104,9 @@ impl SumatRustApp {
                                     this.prev_search_match(window, cx);
                                 }),
                             )
-                            .child("↑ Prev"),
+                            .gap(px(4.0))
+                            .child(icons::icon(icons::CHEVRON_UP, px(14.0), t.chrome_fg))
+                            .child("Prev"),
                     )
                     .child(
                         div()
@@ -124,7 +127,9 @@ impl SumatRustApp {
                                     this.next_search_match(window, cx);
                                 }),
                             )
-                            .child("↓ Next"),
+                            .gap(px(4.0))
+                            .child(icons::icon(icons::CHEVRON_DOWN, px(14.0), t.chrome_fg))
+                            .child("Next"),
                     ),
             )
             .child(
