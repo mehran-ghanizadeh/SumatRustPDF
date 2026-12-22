@@ -25,7 +25,7 @@ pub fn registration_keys() -> RegistrationKeys {
         prog_id_open_command: format!("{prog_id}\\shell\\open\\command"),
         prog_id_print_command: format!("{prog_id}\\shell\\print\\command"),
         prog_id,
-        open_with_progids: crate::SUPPORTED_EXTENSIONS
+        open_with_progids: crate::supported_extensions_dotted()
             .iter()
             .map(|ext| format!("Software\\Classes\\{ext}\\OpenWithProgids"))
             .collect(),
@@ -184,18 +184,18 @@ pub fn register_file_associations() -> Result<(), String> {
             &open_command(&exe),
         );
         ok &= registry::set_string(&format!("{}\\DefaultIcon", k.application), "", &icon);
-        for ext in crate::SUPPORTED_EXTENSIONS {
-            ok &= registry::set_string(&format!("{}\\SupportedTypes", k.application), ext, "");
+        for ext in crate::supported_extensions_dotted() {
+            ok &= registry::set_string(&format!("{}\\SupportedTypes", k.application), &ext, "");
         }
 
         ok &= registry::set_string(&k.capabilities, "ApplicationName", crate::APP_NAME);
         ok &= registry::set_string(
             &k.capabilities,
             "ApplicationDescription",
-            "Fast, calm reader for PDF, EPUB, XPS, CBZ, and FB2 documents.",
+            "Fast, calm reader for PDF, EPUB, XPS, OXPS, CBZ, FB2, HTML, MHTML, CHM, and TXT documents.",
         );
-        for ext in crate::SUPPORTED_EXTENSIONS {
-            ok &= registry::set_string(&k.capability_file_associations, ext, PROG_ID);
+        for ext in crate::supported_extensions_dotted() {
+            ok &= registry::set_string(&k.capability_file_associations, &ext, PROG_ID);
         }
         ok &= registry::set_string(&k.registered_applications, crate::APP_NAME, CAPABILITIES_PATH);
 
@@ -264,9 +264,10 @@ mod tests {
             k.prog_id_open_command,
             "Software\\Classes\\SumatRustPDF.Document\\shell\\open\\command"
         );
-        assert_eq!(k.open_with_progids.len(), 5);
+        assert_eq!(k.open_with_progids.len(), 14);
         assert_eq!(k.open_with_progids[0], "Software\\Classes\\.pdf\\OpenWithProgids");
-        assert_eq!(k.open_with_progids[4], "Software\\Classes\\.fb2\\OpenWithProgids");
+        assert_eq!(k.open_with_progids[13], "Software\\Classes\\.txt\\OpenWithProgids");
+        assert!(k.open_with_progids.contains(&"Software\\Classes\\.chm\\OpenWithProgids".to_string()));
         assert_eq!(k.application, "Software\\Classes\\Applications\\SumatRustPDF.exe");
         assert_eq!(
             k.capability_file_associations,

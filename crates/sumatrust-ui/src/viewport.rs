@@ -312,7 +312,7 @@ impl SumatRustApp {
                         div()
                             .text_xs()
                             .text_color(t.muted_fg)
-                            .child("Open a PDF, EPUB, XPS, CBZ, or FB2 document to begin reading."),
+                            .child("Open a PDF, EPUB, XPS/OXPS, CBZ, FB2, HTML, MHTML, CHM, or TXT document to begin reading."),
                     ),
             )
             .child(

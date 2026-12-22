@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod formats;
 pub mod mupdf_engine;
 
 use std::path::Path;

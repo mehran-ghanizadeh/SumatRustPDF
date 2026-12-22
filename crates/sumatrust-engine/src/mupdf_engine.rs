@@ -14,11 +14,18 @@ use sumatrust_core::model::{
 };
 
 const MAX_RENDER_SIDE: u32 = 8192;
+/// Default layout for reflowable documents (A4 at 12 pt).
+const REFLOW_WIDTH: f32 = 595.0;
+const REFLOW_HEIGHT: f32 = 842.0;
+const REFLOW_EM: f32 = 12.0;
+
 const DEFAULT_CACHE_BYTES: usize = 128 * 1024 * 1024; // 128 MiB
 
 struct OpenDoc {
     doc: Document,
     meta: DocumentMeta,
+    /// Temporary files for converted formats (TXT, MHTML, CHM); removed on drop/close.
+    _staging: Option<crate::formats::StagingDir>,
 }
 
 enum WorkerCmd {
@@ -354,12 +361,58 @@ fn worker_loop(
     }
 }
 
+fn extension_of(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
 fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineError> {
-    let path_str = path
-        .to_str()
-        .ok_or_else(|| EngineError::OpenFailed("non-UTF-8 path".into()))?;
-    let mut doc =
-        Document::open(path_str).map_err(|e| EngineError::OpenFailed(e.to_string()))?;
+    if !path.exists() {
+        return Err(EngineError::OpenFailed(format!("file not found: {}", path.display())));
+    }
+    let ext = extension_of(path);
+    let fail = |e: String| EngineError::OpenFailed(e);
+
+    let (mut doc, staging, layout_em): (Document, Option<crate::formats::StagingDir>, f32) = match ext.as_str() {
+        "txt" => {
+            let bytes = std::fs::read(path).map_err(|e| fail(format!("cannot read text file: {e}")))?;
+            let (dir, html) = crate::formats::txt::stage_txt(&bytes).map_err(fail)?;
+            let doc = open_staged_path(&html)?;
+            (doc, Some(dir), 10.5)
+        }
+        "mht" | "mhtm" | "mhtml" => {
+            let bytes = std::fs::read(path).map_err(|e| fail(format!("cannot read MHTML file: {e}")))?;
+            let (dir, html) = crate::formats::mhtml::stage_mhtml(&bytes).map_err(fail)?;
+            let doc = open_staged_path(&html)?;
+            (doc, Some(dir), REFLOW_EM)
+        }
+        "chm" => {
+            let (dir, epub, fallback) = crate::formats::chm::stage_chm(path).map_err(fail)?;
+            let doc = match open_staged(&epub, "epub") {
+                Ok(d) if d.page_count().map(|c| c > 0).unwrap_or(false) => d,
+                _ => open_staged_path(&fallback)?,
+            };
+            (doc, Some(dir), REFLOW_EM)
+        }
+        "oxps" => {
+            let path_str = path.to_str().ok_or_else(|| fail("non-UTF-8 path".into()))?;
+            let doc = match Document::open(path_str) {
+                Ok(d) => d,
+                Err(_) => {
+                    let bytes = std::fs::read(path).map_err(|e| fail(e.to_string()))?;
+                    Document::from_bytes(&bytes, "xps").map_err(|e| fail(e.to_string()))?
+                }
+            };
+            (doc, None, REFLOW_EM)
+        }
+        _ => {
+            let path_str = path.to_str().ok_or_else(|| fail("non-UTF-8 path".into()))?;
+            let doc = Document::open(path_str).map_err(|e| fail(e.to_string()))?;
+            (doc, None, REFLOW_EM)
+        }
+    };
 
     if doc
         .needs_password()
@@ -380,7 +433,7 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
 
     let is_reflowable = doc.is_reflowable().unwrap_or(false);
     if is_reflowable {
-        let _ = doc.layout(600.0, 800.0, 11.0);
+        let _ = doc.layout(REFLOW_WIDTH, REFLOW_HEIGHT, layout_em);
     }
 
     let raw_count = doc
@@ -407,6 +460,7 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
 
     Ok(OpenDoc {
         doc,
+        _staging: staging,
         meta: DocumentMeta {
             path: path.to_path_buf(),
             title,
@@ -415,6 +469,20 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
             is_reflowable,
         },
     })
+}
+
+fn open_staged(path: &Path, magic: &str) -> Result<Document, EngineError> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| EngineError::OpenFailed(format!("cannot read staged document: {e}")))?;
+    Document::from_bytes(&bytes, magic).map_err(|e| EngineError::OpenFailed(e.to_string()))
+}
+
+/// Opens a staged HTML file by path so MuPDF resolves relative image/CSS references.
+fn open_staged_path(path: &Path) -> Result<Document, EngineError> {
+    let path_str = path
+        .to_str()
+        .ok_or_else(|| EngineError::OpenFailed("non-UTF-8 staging path".into()))?;
+    Document::open(path_str).map_err(|e| EngineError::OpenFailed(e.to_string()))
 }
 
 fn render_mupdf(open: &OpenDoc, req: RenderRequest) -> Result<RenderedPage, EngineError> {
@@ -678,4 +746,401 @@ mod tests {
         assert!(meta.page_count >= 1);
         engine.close(handle);
     }
+
+    // ---- New formats: HTML, TXT, MHTML, CHM, OXPS ----
+    static STAGING_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn temp_file(name: &str, data: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sumatrust-fmt-tests-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, data).unwrap();
+        p
+    }
+
+    fn render_ok(engine: &MuPdfEngine, handle: DocHandle, page: usize) -> RenderedPage {
+        let p = engine
+            .render_page(
+                handle,
+                RenderRequest {
+                    page,
+                    scale: 1.5,
+                    rotation: Rotation::Deg0,
+                    mode: RenderMode::Original,
+                    generation: 1,
+                },
+            )
+            .expect("render page");
+        assert!(p.width > 0 && p.height > 0);
+        assert_eq!(p.bgra.len(), p.width as usize * p.height as usize * 4);
+        p
+    }
+
+    fn search_all(engine: &MuPdfEngine, handle: DocHandle, pages: usize, query: &str) -> usize {
+        (0..pages)
+            .map(|i| engine.search_page(handle, i, query).map(|m| m.len()).unwrap_or(0))
+            .sum()
+    }
+
+    fn staging_root() -> PathBuf {
+        std::env::temp_dir().join("SumatRustPDF").join("staging")
+    }
+
+    #[test]
+    fn opens_renders_and_searches_html_documents() {
+        let html = r#"<!DOCTYPE html><html><head><meta charset="utf-8"><title>T</title>
+<style>body { margin: 1em; } h1 { color: #204080; }</style></head>
+<body><h1>SumatRust HTML Heading</h1><p>A paragraph with <b>bold</b> text and a unique token htmlneedle.</p>
+<p dir="rtl">سلام دنیا</p></body></html>"#;
+        let engine = MuPdfEngine::new();
+        for name in ["page.html", "page.htm", "page.xhtml"] {
+            let path = temp_file(name, html.as_bytes());
+            let (handle, meta) = engine.open(&path, None).unwrap_or_else(|e| panic!("open {name}: {e}"));
+            assert!(meta.page_count >= 1);
+            assert!(meta.is_reflowable, "{name} should be reflowable");
+            let size = engine.page_size(handle, 0).unwrap();
+            assert!((size.width - 595.0).abs() < 1.0, "A4 width, got {}", size.width);
+            render_ok(&engine, handle, 0);
+            assert!(search_all(&engine, handle, meta.page_count, "htmlneedle") >= 1, "{name}");
+            assert_eq!(meta.path, path);
+            engine.close(handle);
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    #[test]
+    fn opens_renders_and_searches_text_with_unicode_and_entities() {
+        let _guard = super::tests::STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let text = "Plain text line\r\nSecond line with <tags> & \"quotes\" and a<b.\r\nمتن فارسی برای جستجو\r\nneedle txtneedle\r\n";
+        let path = temp_file("notes.txt", text.as_bytes());
+        let engine = MuPdfEngine::new();
+        let (handle, meta) = engine.open(&path, None).expect("open txt");
+        assert!(meta.page_count >= 1);
+        render_ok(&engine, handle, 0);
+        assert!(search_all(&engine, handle, meta.page_count, "txtneedle") >= 1);
+        assert!(search_all(&engine, handle, meta.page_count, "فارسی") >= 1, "Persian text searchable");
+        assert!(search_all(&engine, handle, meta.page_count, "<tags>") >= 1, "escaped angle brackets rendered literally");
+        assert!(search_all(&engine, handle, meta.page_count, "a<b") >= 1);
+        assert_eq!(meta.title, "notes.txt");
+        engine.close(handle);
+
+        // UTF-16 LE with BOM.
+        let mut utf16 = vec![0xFF, 0xFE];
+        for u in "UTF16 content utf16needle".encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        let path16 = temp_file("utf16.txt", &utf16);
+        let (handle, meta) = engine.open(&path16, None).expect("open utf-16 txt");
+        assert!(search_all(&engine, handle, meta.page_count, "utf16needle") >= 1);
+        engine.close(handle);
+    }
+
+    #[test]
+    fn staging_directory_is_cleaned_up_when_text_document_is_closed() {
+        let _guard = STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = temp_file("cleanup.txt", b"cleanup test");
+        let engine = MuPdfEngine::new();
+        let before = count_staging();
+        let (handle, _) = engine.open(&path, None).expect("open txt");
+        // Allow the worker to finish opening.
+        let _ = engine.page_count(handle);
+        assert!(count_staging() > before, "staging dir created");
+        engine.close(handle);
+        let mut ok = false;
+        for _ in 0..50 {
+            if count_staging() <= before {
+                ok = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(ok, "staging dir removed after close");
+    }
+
+    fn count_staging() -> usize {
+        std::fs::read_dir(staging_root())
+            .map(|d| d.filter_map(|e| e.ok()).count())
+            .unwrap_or(0)
+    }
+
+    // 1x1 red PNG
+    const PNG_1X1: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+        0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+        0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+        0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    fn base64(data: &[u8]) -> String {
+        const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in data.chunks(3) {
+            let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+            let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+            out.push(T[(n >> 18) as usize & 63] as char);
+            out.push(T[(n >> 12) as usize & 63] as char);
+            out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+            out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        }
+        out
+    }
+
+    fn sample_mhtml() -> Vec<u8> {
+        let html = r#"<html><head><meta charset="utf-8"><link rel="stylesheet" href="http://example.com/site/style.css"></head><body><h1>Saved Web Page</h1><p>MHTML body text mhtmlneedle.</p><img src="cid:logo123@sumatrust"><img src="http://example.com/site/pic.png"></body></html>"#;
+        let mut s = String::new();
+        s.push_str("From: <Saved by Blink>\r\n");
+        s.push_str("Snapshot-Content-Location: http://example.com/site/index.html\r\n");
+        s.push_str("Subject: Saved page\r\nMIME-Version: 1.0\r\n");
+        s.push_str("Content-Type: multipart/related;\r\n\ttype=\"text/html\";\r\n\tboundary=\"----MultipartBoundary--abc----\"\r\n\r\n");
+        s.push_str("------MultipartBoundary--abc----\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Location: http://example.com/site/index.html\r\n\r\n");
+        s.push_str(html);
+        s.push_str("\r\n\r\n------MultipartBoundary--abc----\r\nContent-Type: text/css\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Location: http://example.com/site/style.css\r\n\r\nbody { font-family: serif; } h1 { color: green; }\r\n");
+        s.push_str("\r\n------MultipartBoundary--abc----\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\nContent-Location: http://example.com/site/pic.png\r\nContent-ID: <logo123@sumatrust>\r\n\r\n");
+        s.push_str(&base64(PNG_1X1));
+        s.push_str("\r\n\r\n------MultipartBoundary--abc------\r\n");
+        s.into_bytes()
+    }
+
+    #[test]
+    fn mhtml_converter_extracts_and_rewrites_resources() {
+        let _guard = super::tests::STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, index) = crate::formats::mhtml::stage_mhtml(&sample_mhtml()).expect("stage mhtml");
+        let html = std::fs::read_to_string(&index).unwrap();
+        assert!(html.contains("mhtmlneedle"));
+        assert!(html.contains("<style>"), "stylesheet inlined: {html}");
+        assert!(html.contains("src=\"data:image/png;base64,"), "{html}");
+        assert!(!html.contains("cid:logo123"), "{html}");
+        assert_eq!(std::fs::read(dir.path().join("res/pic.png")).unwrap(), PNG_1X1);
+        assert!(dir.path().join("res/style.css").exists());
+    }
+
+    #[test]
+    fn opens_renders_and_searches_mhtml_archives() {
+        let _guard = super::tests::STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let engine = MuPdfEngine::new();
+        for name in ["saved.mhtml", "saved.mhtm", "saved.mht"] {
+            let path = temp_file(name, &sample_mhtml());
+            let (handle, meta) = engine.open(&path, None).unwrap_or_else(|e| panic!("open {name}: {e}"));
+            assert!(meta.page_count >= 1);
+            render_ok(&engine, handle, 0);
+            assert!(search_all(&engine, handle, meta.page_count, "mhtmlneedle") >= 1, "{name}");
+            let mut reddish = 0usize;
+            for i in 0..meta.page_count {
+                let p = render_ok(&engine, handle, i);
+                reddish += p
+                    .bgra
+                    .chunks_exact(4)
+                    .filter(|px| px[2] > 200 && px[1] < 60 && px[0] < 60)
+                    .count();
+            }
+            assert!(reddish >= 1, "{name}: embedded red image rendered ({reddish} red pixels)");
+            engine.close(handle);
+        }
+    }
+
+    fn encint(mut v: u64) -> Vec<u8> {
+        let mut tmp = vec![(v & 0x7f) as u8];
+        v >>= 7;
+        while v > 0 {
+            tmp.push(((v & 0x7f) as u8) | 0x80);
+            v >>= 7;
+        }
+        tmp.reverse();
+        tmp
+    }
+
+    /// Builds a minimal uncompressed CHM (ITSF v3 + ITSP + one PMGL block).
+    fn build_chm(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let block_len = 4096usize;
+        let itsf_len = 0x60usize;
+        let header_section_len = 8usize;
+        let dir_offset = itsf_len + header_section_len;
+        let dir_len = 0x54 + block_len;
+        let data_offset = dir_offset + dir_len;
+
+        let mut content = Vec::new();
+        let mut entries: Vec<(String, u64, u64)> = Vec::new();
+        for (name, data) in files {
+            entries.push((name.to_string(), content.len() as u64, data.len() as u64));
+            content.extend_from_slice(data);
+        }
+
+        let mut pmgl = vec![0u8; block_len];
+        pmgl[..4].copy_from_slice(b"PMGL");
+        let mut pos = 0x14;
+        for (name, start, len) in &entries {
+            let mut e = encint(name.len() as u64);
+            e.extend_from_slice(name.as_bytes());
+            e.extend(encint(0));
+            e.extend(encint(*start));
+            e.extend(encint(*len));
+            pmgl[pos..pos + e.len()].copy_from_slice(&e);
+            pos += e.len();
+        }
+        let free = (block_len - pos) as u32;
+        pmgl[4..8].copy_from_slice(&free.to_le_bytes());
+        pmgl[8..12].copy_from_slice(&(-1i32).to_le_bytes());
+        pmgl[12..16].copy_from_slice(&(-1i32).to_le_bytes());
+        pmgl[16..20].copy_from_slice(&(-1i32).to_le_bytes());
+
+        let mut itsp = vec![0u8; 0x54];
+        itsp[..4].copy_from_slice(b"ITSP");
+        itsp[4..8].copy_from_slice(&1u32.to_le_bytes());
+        itsp[8..12].copy_from_slice(&0x54u32.to_le_bytes());
+        itsp[0x10..0x14].copy_from_slice(&(block_len as u32).to_le_bytes());
+        itsp[0x18..0x1c].copy_from_slice(&1u32.to_le_bytes());
+        itsp[0x1c..0x20].copy_from_slice(&(-1i32).to_le_bytes());
+        itsp[0x20..0x24].copy_from_slice(&0i32.to_le_bytes());
+        itsp[0x24..0x28].copy_from_slice(&(-1i32).to_le_bytes());
+        itsp[0x28..0x2c].copy_from_slice(&1u32.to_le_bytes());
+
+        let mut itsf = vec![0u8; itsf_len];
+        itsf[..4].copy_from_slice(b"ITSF");
+        itsf[4..8].copy_from_slice(&3u32.to_le_bytes());
+        itsf[8..12].copy_from_slice(&(itsf_len as u32).to_le_bytes());
+        itsf[12..16].copy_from_slice(&1u32.to_le_bytes());
+        itsf[0x18..0x28].copy_from_slice(&[
+            0x10, 0xFD, 0x01, 0x7C, 0xAA, 0x7B, 0xD0, 0x11, 0x9E, 0x0C, 0x00, 0xA0, 0xC9, 0x22, 0xE6,
+            0xEC,
+        ]);
+        itsf[0x28..0x38].copy_from_slice(&[
+            0x11, 0xFD, 0x01, 0x7C, 0xAA, 0x7B, 0xD0, 0x11, 0x9E, 0x0C, 0x00, 0xA0, 0xC9, 0x22, 0xE6,
+            0xEC,
+        ]);
+        itsf[0x38..0x40].copy_from_slice(&(header_section_len as u64).to_le_bytes());
+        itsf[0x40..0x48].copy_from_slice(&0u64.to_le_bytes());
+        itsf[0x48..0x50].copy_from_slice(&(dir_offset as u64).to_le_bytes());
+        itsf[0x50..0x58].copy_from_slice(&(dir_len as u64).to_le_bytes());
+        itsf[0x58..0x60].copy_from_slice(&(data_offset as u64).to_le_bytes());
+
+        let mut out = itsf;
+        out.extend_from_slice(&[0u8; 8]);
+        out.extend_from_slice(&itsp);
+        out.extend_from_slice(&pmgl);
+        out.extend_from_slice(&content);
+        out
+    }
+
+    fn sample_chm() -> Vec<u8> {
+        let hhc = r#"<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN"><HTML><BODY><UL>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="Welcome"><param name="Local" value="intro.htm"></OBJECT>
+<UL><LI> <OBJECT type="text/sitemap"><param name="Name" value="Chapter One"><param name="Local" value="ch1.htm"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="Chapter Two"><param name="Local" value="sub/ch2.htm"></OBJECT></UL>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="Appendix"><param name="Local" value="appendix.htm"></OBJECT>
+</UL></BODY></HTML>"#;
+        let page = |title: &str, body: &str, link: &str| {
+            format!("<html><head><title>{title}</title></head><body><h1>{title}</h1><p>{body}</p><p><a href=\"{link}\">next</a></p><p><img src=\"pic.png\"></p></body></html>").into_bytes()
+        };
+        let mut system = vec![0u8; 4];
+        system[0..4].copy_from_slice(&3u32.to_le_bytes());
+        system.extend_from_slice(&2u16.to_le_bytes());
+        system.extend_from_slice(&10u16.to_le_bytes());
+        system.extend_from_slice(b"intro.htm\0");
+
+        build_chm(&[
+            ("/#SYSTEM", system),
+            ("/help.hhc", hhc.as_bytes().to_vec()),
+            ("/intro.htm", page("Welcome", "Welcome to the help file chmwelcomeneedle.", "ch1.htm")),
+            ("/ch1.htm", page("Chapter One", "First chapter chmoneneedle.", "sub/ch2.htm")),
+            ("/sub/ch2.htm", {
+                let mut v = b"<html><head><title>Two</title><meta http-equiv=\"Content-Type\" content=\"text/html; charset=windows-1256\"></head><body><h1>Chapter Two</h1><p>chmtwoneedle ".to_vec();
+                v.extend_from_slice(&[0xD3, 0xE1, 0xC7, 0xE3]); // سلام in Windows-1256
+                v.extend_from_slice(b"</p></body></html>");
+                v
+            }),
+            ("/appendix.htm", page("Appendix", "Appendix text chmappendixneedle.", "intro.htm")),
+            ("/pic.png", PNG_1X1.to_vec()),
+            ("/../../escape.txt", b"nope".to_vec()),
+        ])
+    }
+
+    #[test]
+    fn generated_chm_is_readable_by_libchm() {
+        let path = temp_file("probe.chm", &sample_chm());
+        let mut f = libchm::ChmFile::open(&path).expect("libchm opens generated CHM");
+        let entries = f.entries(libchm::EntrySel::NORMAL | libchm::EntrySel::FILES).unwrap();
+        assert!(entries.iter().any(|e| e.path.eq_ignore_ascii_case("/intro.htm")));
+        assert!(f.read_path("/help.hhc").unwrap().starts_with(b"<!DOCTYPE"));
+    }
+
+    #[test]
+    fn chm_is_packaged_as_epub_with_hhc_spine_and_toc() {
+        let _guard = super::tests::STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = temp_file("packaged.chm", &sample_chm());
+        let (dir, epub, _fallback) = crate::formats::chm::stage_chm(&path).expect("stage chm");
+        let file = std::fs::File::open(&epub).unwrap();
+        let mut zip = zip::ZipArchive::new(file).expect("valid zip");
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().to_string()).collect();
+        assert_eq!(names[0], "mimetype");
+        assert_eq!(zip.by_index(0).unwrap().compression(), zip::CompressionMethod::Stored);
+        for n in ["META-INF/container.xml", "OEBPS/content.opf", "OEBPS/toc.ncx", "OEBPS/intro.htm", "OEBPS/sub/ch2.htm", "OEBPS/pic.png"] {
+            assert!(names.iter().any(|x| x == n), "missing {n} in {names:?}");
+        }
+        assert!(!names.iter().any(|n| n.contains("escape")), "path traversal entry skipped");
+        let mut opf = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("OEBPS/content.opf").unwrap(), &mut opf).unwrap();
+        let spine = &opf[opf.find("<spine").unwrap()..];
+        let id_of = |href: &str| {
+            let p = opf.find(&format!("href=\"{href}\"")).unwrap();
+            let s = opf[..p].rfind("id=\"").unwrap() + 4;
+            opf[s..opf[s..].find('"').unwrap() + s].to_string()
+        };
+        let order: Vec<usize> = ["intro.htm", "ch1.htm", "sub/ch2.htm", "appendix.htm"]
+            .iter()
+            .map(|h| spine.find(&format!("idref=\"{}\"", id_of(h))).unwrap())
+            .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "spine follows .hhc order: {order:?}");
+        let mut ncx = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("OEBPS/toc.ncx").unwrap(), &mut ncx).unwrap();
+        assert!(ncx.contains("<text>Chapter One</text>"));
+        let welcome_open = ncx.find("<text>Welcome</text>").unwrap();
+        let ch1 = ncx.find("<text>Chapter One</text>").unwrap();
+        assert!(welcome_open < ch1);
+        let mut ch2 = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("OEBPS/sub/ch2.htm").unwrap(), &mut ch2).unwrap();
+        assert!(ch2.contains("سلام"), "Windows-1256 content converted to UTF-8");
+        assert!(ch2.contains("charset=utf-8"));
+        drop(dir);
+        assert!(!epub.exists(), "staging removed on drop");
+    }
+
+    #[test]
+    fn opens_renders_searches_chm_with_toc() {
+        let _guard = super::tests::STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = temp_file("help.chm", &sample_chm());
+        let engine = MuPdfEngine::new();
+        let (handle, meta) = engine.open(&path, None).expect("open chm");
+        assert!(meta.page_count >= 1);
+        assert_eq!(meta.title, "help.chm");
+        render_ok(&engine, handle, 0);
+        for needle in ["chmwelcomeneedle", "chmoneneedle", "chmtwoneedle", "chmappendixneedle"] {
+            assert!(search_all(&engine, handle, meta.page_count, needle) >= 1, "{needle}");
+        }
+        let outline = engine.outline(handle).expect("outline");
+        let mut titles = Vec::new();
+        fn walk(items: &[OutlineItem], out: &mut Vec<String>) {
+            for i in items {
+                out.push(i.title.clone());
+                walk(&i.children, out);
+            }
+        }
+        walk(&outline, &mut titles);
+        assert!(titles.iter().any(|t| t.contains("Chapter Two")), "TOC from .hhc: {titles:?}");
+        let welcome = outline.iter().find(|i| i.title.contains("Welcome"));
+        if let Some(w) = welcome {
+            assert!(w.children.iter().any(|c| c.title.contains("Chapter One")), "hierarchical TOC");
+        }
+        engine.close(handle);
+    }
+
+    #[test]
+    fn engine_supports_every_registered_extension() {
+        use sumatrust_core::formats::SUPPORTED_EXTENSIONS;
+        assert_eq!(SUPPORTED_EXTENSIONS.len(), 14);
+        for ext in ["html", "htm", "xhtml", "mht", "mhtm", "mhtml", "chm", "txt", "oxps", "xps", "pdf", "epub", "cbz", "fb2"] {
+            assert!(SUPPORTED_EXTENSIONS.contains(&ext), "{ext}");
+        }
+    }
 }
+
