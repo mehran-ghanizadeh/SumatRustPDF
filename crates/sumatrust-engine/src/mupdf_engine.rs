@@ -396,6 +396,16 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
             };
             (doc, Some(dir), REFLOW_EM)
         }
+        "mobi" | "prc" | "azw" => {
+            let (dir, epub) = crate::formats::mobi::stage_mobi(path).map_err(fail)?;
+            let doc = open_staged(&epub, "epub")?;
+            (doc, Some(dir), REFLOW_EM)
+        }
+        "cbr" => {
+            let (dir, cbz) = crate::formats::cbr::stage_cbr(path).map_err(fail)?;
+            let doc = open_staged(&cbz, "cbz")?;
+            (doc, Some(dir), REFLOW_EM)
+        }
         "oxps" => {
             let path_str = path.to_str().ok_or_else(|| fail("non-UTF-8 path".into()))?;
             let doc = match Document::open(path_str) {
@@ -1137,10 +1147,105 @@ mod tests {
     #[test]
     fn engine_supports_every_registered_extension() {
         use sumatrust_core::formats::SUPPORTED_EXTENSIONS;
-        assert_eq!(SUPPORTED_EXTENSIONS.len(), 14);
-        for ext in ["html", "htm", "xhtml", "mht", "mhtm", "mhtml", "chm", "txt", "oxps", "xps", "pdf", "epub", "cbz", "fb2"] {
+        assert_eq!(SUPPORTED_EXTENSIONS.len(), 18);
+        for ext in ["html", "htm", "xhtml", "mht", "mhtm", "mhtml", "chm", "txt", "oxps", "xps", "pdf", "epub", "cbz", "fb2", "mobi", "prc", "azw", "cbr"] {
             assert!(SUPPORTED_EXTENSIONS.contains(&ext), "{ext}");
         }
     }
-}
 
+    #[test]
+    fn opens_renders_and_searches_synthetic_mobi() {
+        let _guard = STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let html = "<html><body><h1>Chapter One</h1><p>Hello mobineedle world</p><p><img recindex=\"00001\"/></p><h2>Section Two</h2><p>More text</p></body></html>";
+        let data = crate::formats::mobi::tests::synth_mobi(
+            html,
+            &[solid_png(8, 8, [220, 20, 20]).as_slice()],
+            0,
+        );
+        let path = temp_file("book.mobi", &data);
+        let engine = MuPdfEngine::new();
+        let (handle, meta) = engine.open(&path, None).expect("open mobi");
+        assert!(meta.page_count >= 1, "page count >= 1");
+        render_ok(&engine, handle, 0);
+        assert!(search_all(&engine, handle, meta.page_count, "mobineedle") >= 1, "text searchable");
+        let outline = engine.outline(handle).expect("outline");
+        assert!(
+            outline.iter().any(|i| i.title.contains("Chapter One")),
+            "TOC from headings: {outline:?}"
+        );
+        engine.close(handle);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn drm_mobi_fails_with_friendly_message() {
+        let data = crate::formats::mobi::tests::synth_mobi(
+            "<html><body><p>secret</p></body></html>",
+            &[],
+            2,
+        );
+        let path = temp_file("drm.azw", &data);
+        let engine = MuPdfEngine::new();
+        match engine.open(&path, None) {
+            Err(EngineError::OpenFailed(msg)) => {
+                assert_eq!(msg, crate::formats::mobi::DRM_MESSAGE)
+            }
+            Err(e) => panic!("unexpected error {e:?}"),
+            Ok(_) => panic!("DRM mobi must not open"),
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn solid_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
+        let mut img = image::RgbImage::new(w, h);
+        for p in img.pixels_mut() {
+            *p = image::Rgb(rgb);
+        }
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn opens_and_renders_synthetic_cbr_in_natural_order() {
+        let _guard = STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut b = rars::builder::Builder::new(rars::version::ArchiveVersion::Rar29);
+        // Insertion order deliberately differs from natural page order.
+        b.add_bytes(b"page10.png".to_vec(), solid_png(40, 60, [0, 0, 255]), None, None).unwrap();
+        b.add_bytes(b"page2.png".to_vec(), solid_png(40, 60, [255, 0, 0]), None, None).unwrap();
+        b.add_bytes(b"page1.png".to_vec(), solid_png(40, 60, [0, 200, 0]), None, None).unwrap();
+        b.add_bytes(b"ComicInfo.xml".to_vec(), b"<ComicInfo/>".to_vec(), None, None).unwrap();
+        let data = b.to_bytes().expect("build rar");
+        let path = temp_file("comic.cbr", &data);
+
+        let (dir, cbz) = crate::formats::cbr::stage_cbr(&path).expect("stage cbr");
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&cbz).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().to_string()).collect();
+        assert_eq!(names, vec!["page00001.png", "page00002.png", "page00003.png"]);
+        drop(zip);
+        drop(dir);
+
+        let engine = MuPdfEngine::new();
+        let (handle, meta) = engine.open(&path, None).expect("open cbr");
+        assert_eq!(meta.page_count, 3);
+        let dominant = |page: usize| {
+            let r = engine
+                .render_page(handle, RenderRequest { page, scale: 1.0, rotation: Rotation::Deg0, mode: RenderMode::Original, generation: 0 })
+                .expect("render");
+            let (mut rr, mut gg, mut bb) = (0usize, 0usize, 0usize);
+            for px in r.bgra.chunks_exact(4) {
+                bb += px[0] as usize;
+                gg += px[1] as usize;
+                rr += px[2] as usize;
+            }
+            if rr > gg && rr > bb { 'r' } else if gg > rr && gg > bb { 'g' } else { 'b' }
+        };
+        assert_eq!(dominant(0), 'g', "page1 first");
+        assert_eq!(dominant(1), 'r', "page2 second");
+        assert_eq!(dominant(2), 'b', "page10 last");
+        engine.close(handle);
+        let _ = std::fs::remove_file(path);
+    }
+}

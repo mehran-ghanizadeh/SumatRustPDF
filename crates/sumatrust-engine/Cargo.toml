@@ -11,6 +11,9 @@ thiserror = { workspace = true }
 mail-parser = { version = "1", features = ["full_encoding"] }
 libchm = "0.3"
 encoding_rs = "0.8"
+mobi = "0.8"
+rars = "0.13"
 
 [dev-dependencies]
 zip = { version = "2", default-features = false }
+image = { workspace = true }

@@ -1,7 +1,9 @@
 //! Format adapters that turn TXT, MHTML, and CHM files into MuPDF-readable documents
 //! inside a per-document temporary staging directory.
 
+pub mod cbr;
 pub mod chm;
+pub mod mobi;
 pub mod mhtml;
 pub mod staging;
 pub mod txt;
