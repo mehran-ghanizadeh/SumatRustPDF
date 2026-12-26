@@ -1,0 +1,17 @@
+# Copy this file to .cargo/config.toml and adjust the paths for your machine.
+# .cargo/config.toml is git-ignored so local paths are never committed.
+
+[build]
+# Optional: write build artifacts outside the repository.
+# target-dir = "C:/path/to/cargo-target"
+
+[env]
+# Folder that contains libclang.dll (required by bindgen for the MuPDF bindings).
+LIBCLANG_PATH = "C:/path/to/libclang"
+
+# MSVC platform toolset used to build MuPDF with Visual Studio (for example "v145").
+MUPDF_MSVC_PLATFORM_TOOLSET = "v145"
+
+# Include paths for the MSVC and Windows SDK headers, plus a small shim header.
+# Replace the Visual Studio and SDK version folders with the ones installed on your machine.
+BINDGEN_EXTRA_CLANG_ARGS = '-I"C:\Program Files\Microsoft Visual Studio\2022\VC\Tools\MSVC\<version>\include" -I"C:\Program Files (x86)\Windows Kits\10\Include\<sdk-version>\ucrt" -I"C:\Program Files (x86)\Windows Kits\10\Include\<sdk-version>\shared" -I"C:\Program Files (x86)\Windows Kits\10\Include\<sdk-version>\um" -include "<repo>\.cargo\bindgen-shim\max_align_t.h"'
