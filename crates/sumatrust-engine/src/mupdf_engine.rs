@@ -386,6 +386,7 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         "txt" => {
             let bytes = std::fs::read(path).map_err(|e| fail(format!("cannot read text file: {e}")))?;
             let (dir, html) = crate::formats::txt::stage_txt(&bytes).map_err(fail)?;
+            crate::formats::html_fix::preprocess_file_in_place(&html);
             let doc = open_staged_path(&html)?;
             (doc, Some(dir), 10.5)
         }
@@ -1423,5 +1424,76 @@ mod tests {
         assert_ne!(h_segoe, h_georgia, "Georgia should differ from Segoe UI");
         assert_ne!(h_default, h_gandom, "Persian override should change the default rendering");
         assert_eq!(h_default, h_back, "disabling overrides should restore the default rendering");
+    }
+
+    /// Serializes tests that change the process-wide reflow font settings.
+    static FONT_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn render_with(engine: &MuPdfEngine, path: &Path, settings: sumatrust_core::fonts::ReflowFontSettings) -> RenderedPage {
+        engine.set_reflow_fonts(settings);
+        render_first(engine, path)
+    }
+
+    #[test]
+    fn both_overrides_keep_persian_and_english_fonts_independent() {
+        use sumatrust_core::fonts::*;
+        let _guard = FONT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let head = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body{font-size:32px;background:#fff;color:#000}</style></head><body>";
+        let fa = temp_file("indep-fa.html", format!("{head}<p dir=\"rtl\">می‌شود شرط‌ها صفحه‌ی سلام دنیا فارسی کتاب</p></body></html>").as_bytes());
+        let en = temp_file("indep-en.html", format!("{head}<p>Latin Sample WWW iii minimum</p></body></html>").as_bytes());
+        let txt = temp_file("indep-fa.txt", "می‌شود شرط‌ها صفحه‌ی سلام دنیا فارسی کتاب".as_bytes());
+        let engine = MuPdfEngine::new();
+        let both = |pf: PersianFont, ef: EnglishFont| ReflowFontSettings {
+            override_persian_font: true,
+            persian_font: pf,
+            override_english_font: true,
+            english_font: ef,
+        };
+        let hash = |p: &RenderedPage| pixel_hash(std::slice::from_ref(p));
+
+        // Persian-only document: Persian font matters, English font does not.
+        let fa_vazir_segoe = hash(&render_with(&engine, &fa, both(PersianFont::Vazirmatn, EnglishFont::SegoeUI)));
+        let fa_gandom_segoe = hash(&render_with(&engine, &fa, both(PersianFont::Gandom, EnglishFont::SegoeUI)));
+        let fa_gandom_consolas = hash(&render_with(&engine, &fa, both(PersianFont::Gandom, EnglishFont::Consolas)));
+        let fa_sahel_georgia = hash(&render_with(&engine, &fa, both(PersianFont::Sahel, EnglishFont::Georgia)));
+        let fa_sahel_consolas = hash(&render_with(&engine, &fa, both(PersianFont::Sahel, EnglishFont::Consolas)));
+        assert_ne!(fa_vazir_segoe, fa_gandom_segoe, "changing the Persian font must change Persian text");
+        assert_eq!(fa_gandom_segoe, fa_gandom_consolas, "changing the English font must not change Persian text");
+        assert_eq!(fa_sahel_georgia, fa_sahel_consolas, "changing the English font must not change Persian text");
+
+        // Same for a plain-text document.
+        let txt_gandom_segoe = hash(&render_with(&engine, &txt, both(PersianFont::Gandom, EnglishFont::SegoeUI)));
+        let txt_vazir_segoe = hash(&render_with(&engine, &txt, both(PersianFont::Vazirmatn, EnglishFont::SegoeUI)));
+        let txt_gandom_consolas = hash(&render_with(&engine, &txt, both(PersianFont::Gandom, EnglishFont::Consolas)));
+        assert_ne!(txt_gandom_segoe, txt_vazir_segoe, "TXT: Persian font must apply");
+        assert_eq!(txt_gandom_segoe, txt_gandom_consolas, "TXT: English font must not affect Persian text");
+
+        // English-only document: English font matters, Persian font does not.
+        let en_gandom_segoe = hash(&render_with(&engine, &en, both(PersianFont::Gandom, EnglishFont::SegoeUI)));
+        let en_gandom_consolas = hash(&render_with(&engine, &en, both(PersianFont::Gandom, EnglishFont::Consolas)));
+        let en_sahel_consolas = hash(&render_with(&engine, &en, both(PersianFont::Sahel, EnglishFont::Consolas)));
+        assert_ne!(en_gandom_segoe, en_gandom_consolas, "changing the English font must change English text");
+        assert_eq!(en_gandom_consolas, en_sahel_consolas, "changing the Persian font must not change English text");
+
+        // Only the Persian override: English text keeps the default rendering.
+        let base = ReflowFontSettings::default();
+        let en_default = hash(&render_with(&engine, &en, base));
+        let en_persian_only = hash(&render_with(&engine, &en, ReflowFontSettings { override_persian_font: true, persian_font: PersianFont::Gandom, ..base }));
+        assert_eq!(en_default, en_persian_only, "Persian-only override must leave English text unchanged");
+        let fa_default = hash(&render_with(&engine, &fa, base));
+        let fa_persian_only = hash(&render_with(&engine, &fa, ReflowFontSettings { override_persian_font: true, persian_font: PersianFont::Gandom, ..base }));
+        assert_ne!(fa_default, fa_persian_only, "Persian-only override must change Persian text");
+
+        // Only the English override: Persian text uses Vazirmatn, not the English font.
+        let fa_english_segoe = hash(&render_with(&engine, &fa, ReflowFontSettings { override_english_font: true, english_font: EnglishFont::SegoeUI, ..base }));
+        let fa_english_consolas = hash(&render_with(&engine, &fa, ReflowFontSettings { override_english_font: true, english_font: EnglishFont::Consolas, ..base }));
+        assert_eq!(fa_english_segoe, fa_english_consolas, "English-only override must not change Persian text");
+        let en_english_consolas = hash(&render_with(&engine, &en, ReflowFontSettings { override_english_font: true, english_font: EnglishFont::Consolas, ..base }));
+        assert_ne!(en_default, en_english_consolas, "English-only override must change English text");
+
+        engine.set_reflow_fonts(base);
+        for p in [fa, en, txt] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }

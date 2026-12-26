@@ -56,31 +56,33 @@ pub fn build_user_css(settings: ReflowFontSettings, font_dir: &Path) -> String {
         css.push_str(&face(en.family(), en.bold_path(), "bold"));
     }
 
-    let stack = if settings.override_english_font && settings.override_persian_font {
-        format!("\"{}\", \"{}\", \"Vazirmatn\"", settings.english_font.family(), persian.family())
-    } else if settings.override_english_font {
+    // Latin/other text: the English override wins when enabled; otherwise keep the
+    // document default (serif) and only append Vazirmatn as a fallback.
+    let latin_stack = if settings.override_english_font {
         format!("\"{}\", \"Vazirmatn\"", settings.english_font.family())
-    } else if settings.override_persian_font {
-        format!("\"{}\", \"Vazirmatn\"", persian.family())
     } else {
-        // Keep the document fonts for Latin, then fall back to Vazirmatn for missing Persian glyphs.
-        "serif, \"Vazirmatn\"".to_string()
+        "serif, \"Vazirmatn\", sans-serif".to_string()
     };
+    css.push_str(&format!(
+        "html, body, body * {{ font-family: {latin_stack} !important; }}\n"
+    ));
 
-    // When neither override is on, do not replace author fonts; only append Vazirmatn via a
-    // fallback list if the element does not set its own family. Author font-family still wins
-    // unless we force it. Force a stack that ends with Vazirmatn so missing Arabic glyphs resolve.
-    let force = true;
-    if force {
-        let stack = if !settings.override_english_font && !settings.override_persian_font {
-            "serif, \"Vazirmatn\", sans-serif".to_string()
-        } else {
-            stack
-        };
+    // Arabic/Persian runs are wrapped in <span class="sr-fa"> by html_fix. The class
+    // selector beats "body *", so these runs always use the Persian font, independent
+    // of the English override. With only the English override on they use Vazirmatn,
+    // our Persian fallback, instead of whatever Arabic glyphs the Latin font carries.
+    // With neither override on, the runs keep the default stack unchanged.
+    let persian_family = if settings.override_persian_font {
+        persian.family()
+    } else {
+        "Vazirmatn"
+    };
+    if settings.override_persian_font || settings.override_english_font {
         css.push_str(&format!(
-            "html, body, body * {{ font-family: {stack} !important; }}\n"
+            ".sr-fa, .sr-fa * {{ font-family: \"{persian_family}\" !important; }}\n"
         ));
     }
+    css.push_str(".sr-fa { display: inline !important; margin: 0 !important; padding: 0 !important; }\n");
     css
 }
 

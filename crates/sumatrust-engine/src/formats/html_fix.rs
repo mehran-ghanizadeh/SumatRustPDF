@@ -25,6 +25,300 @@ fn contains_arabic(s: &str) -> bool {
     s.chars().any(is_arabic_char)
 }
 
+
+// ---------------------------------------------------------------------------
+// Script-aware font separation: wrap Arabic/Persian runs in <span class="sr-fa">.
+//
+// Windows Latin fonts (Segoe UI, Arial, ...) also contain Arabic glyphs and the
+// embedded Persian fonts contain Latin glyphs, so a single CSS font-family stack
+// always lets the first family paint both scripts. Marking each Arabic/Persian
+// run lets the user CSS give those runs their own font (see reflow_fonts.rs).
+// A run never ends inside a word: ZWNJ/ZWJ, tatweel, Arabic diacritics, Arabic
+// digits and entities stay attached to the letters around them, so joining and
+// bidi ordering are unchanged.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScriptKind {
+    Arabic,
+    Joiner,
+    Latin,
+    Neutral,
+}
+
+fn classify_char(c: char) -> ScriptKind {
+    let u = c as u32;
+    if is_arabic_char(c) || (0x0870..=0x089F).contains(&u) {
+        // Arabic digits, punctuation, tatweel and diacritics live in these blocks too.
+        ScriptKind::Arabic
+    } else if u == 0x200C || u == 0x200D {
+        ScriptKind::Joiner
+    } else if c.is_alphabetic() || c.is_ascii_digit() {
+        ScriptKind::Latin
+    } else {
+        ScriptKind::Neutral
+    }
+}
+
+fn named_entity_char(name: &str) -> Option<char> {
+    Some(match name {
+        "zwnj" => '\u{200C}',
+        "zwj" => '\u{200D}',
+        "nbsp" => '\u{A0}',
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "rlm" => '\u{200F}',
+        "lrm" => '\u{200E}',
+        "hellip" => '\u{2026}',
+        "ndash" => '\u{2013}',
+        "mdash" => '\u{2014}',
+        "laquo" => '\u{AB}',
+        "raquo" => '\u{BB}',
+        _ => return None,
+    })
+}
+
+/// Parses an entity reference at the given offset (which points at '&').
+/// Returns (end offset, decoded character).
+fn entity_at(text: &str, start: usize) -> Option<(usize, char)> {
+    let rest = &text[start + 1..];
+    let semi = rest.find(';')?;
+    if semi == 0 || semi > 10 {
+        return None;
+    }
+    let body = &rest[..semi];
+    let c = if let Some(num) = body.strip_prefix('#') {
+        let v = if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
+            u32::from_str_radix(hex, 16).ok()?
+        } else {
+            num.parse::<u32>().ok()?
+        };
+        char::from_u32(v)?
+    } else {
+        if !body.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+        named_entity_char(body)?
+    };
+    Some((start + 1 + semi + 1, c))
+}
+
+/// Wraps Arabic/Persian runs of one text node. Returns None when nothing changed.
+fn wrap_text_node(text: &str) -> Option<String> {
+    if !contains_arabic(text) && !text.contains("&#") {
+        return None;
+    }
+    let mut toks: Vec<(usize, usize, ScriptKind)> = Vec::new();
+    let mut i = 0;
+    while i < text.len() {
+        if text.as_bytes()[i] == b'&' {
+            if let Some((end, c)) = entity_at(text, i) {
+                toks.push((i, end, classify_char(c)));
+                i = end;
+                continue;
+            }
+        }
+        let c = text[i..].chars().next().unwrap();
+        let end = i + c.len_utf8();
+        toks.push((i, end, classify_char(c)));
+        i = end;
+    }
+    if !toks.iter().any(|t| t.2 == ScriptKind::Arabic) {
+        return None;
+    }
+
+    // Neutrals/joiners between two Arabic tokens join the Arabic run; neutrals
+    // between Arabic and Latin stay outside the span.
+    let n = toks.len();
+    let strong = |t: &(usize, usize, ScriptKind)| t.2 == ScriptKind::Arabic || t.2 == ScriptKind::Latin;
+    let mut arabic_tok = vec![false; n];
+    for k in 0..n {
+        match toks[k].2 {
+            ScriptKind::Arabic => arabic_tok[k] = true,
+            ScriptKind::Latin => {}
+            ScriptKind::Joiner | ScriptKind::Neutral => {
+                let prev = toks[..k].iter().rev().find(|t| strong(t)).map(|t| t.2 == ScriptKind::Arabic);
+                let next = toks[k + 1..].iter().find(|t| strong(t)).map(|t| t.2 == ScriptKind::Arabic);
+                arabic_tok[k] = match (prev, next) {
+                    (Some(p), Some(q)) => p && q,
+                    (Some(p), None) => p,
+                    (None, Some(q)) => q,
+                    (None, None) => false,
+                };
+            }
+        }
+    }
+
+    let is_space = |idx: usize| {
+        toks[idx].2 == ScriptKind::Neutral
+            && text[toks[idx].0..toks[idx].1].chars().all(|c| c.is_whitespace())
+    };
+    let mut out = String::with_capacity(text.len() + 32);
+    let mut k = 0;
+    let mut changed = false;
+    while k < n {
+        if !arabic_tok[k] {
+            out.push_str(&text[toks[k].0..toks[k].1]);
+            k += 1;
+            continue;
+        }
+        let mut e = k;
+        while e + 1 < n && arabic_tok[e + 1] {
+            e += 1;
+        }
+        let mut s = k;
+        while s <= e && is_space(s) {
+            out.push_str(&text[toks[s].0..toks[s].1]);
+            s += 1;
+        }
+        let mut e2 = e;
+        while e2 > s && is_space(e2) {
+            e2 -= 1;
+        }
+        if s <= e2 && (s..=e2).any(|x| toks[x].2 == ScriptKind::Arabic) {
+            out.push_str("<span class=\"sr-fa\">");
+            out.push_str(&text[toks[s].0..toks[e2].1]);
+            out.push_str("</span>");
+            changed = true;
+        } else if s <= e2 {
+            out.push_str(&text[toks[s].0..toks[e2].1]);
+        }
+        for x in (e2 + 1)..=e {
+            out.push_str(&text[toks[x].0..toks[x].1]);
+        }
+        k = e + 1;
+    }
+    if changed { Some(out) } else { None }
+}
+
+fn is_skipped_content_tag(name: &str) -> bool {
+    matches!(name, "script" | "style" | "svg" | "title" | "textarea")
+}
+
+/// Wraps Arabic/Persian runs in the text nodes of an HTML document.
+pub fn wrap_arabic_runs(html: &str) -> String {
+    if !contains_arabic(html) && !html.contains("&#") {
+        return html.to_string();
+    }
+    let b = html.as_bytes();
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut i = 0;
+    let mut text_start = 0;
+    let flush = |out: &mut String, text: &str| match wrap_text_node(text) {
+        Some(w) => out.push_str(&w),
+        None => out.push_str(text),
+    };
+    while i < b.len() {
+        if b[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if html[i..].starts_with("<!--") {
+            flush(&mut out, &html[text_start..i]);
+            let end = html[i + 4..].find("-->").map(|p| i + 4 + p + 3).unwrap_or(b.len());
+            out.push_str(&html[i..end]);
+            i = end;
+            text_start = i;
+            continue;
+        }
+        if html[i..].starts_with("<!") || html[i..].starts_with("<?") {
+            flush(&mut out, &html[text_start..i]);
+            let end = html[i..].find('>').map(|p| i + p + 1).unwrap_or(b.len());
+            out.push_str(&html[i..end]);
+            i = end;
+            text_start = i;
+            continue;
+        }
+        let mut j = i + 1;
+        let closing = j < b.len() && b[j] == b'/';
+        if closing {
+            j += 1;
+        }
+        if j >= b.len() || !b[j].is_ascii_alphabetic() {
+            i += 1;
+            continue;
+        }
+        let name_start = j;
+        while j < b.len() && is_name_char(b[j]) {
+            j += 1;
+        }
+        let name = html[name_start..j].to_ascii_lowercase();
+        let mut quote: Option<u8> = None;
+        let mut k = j;
+        while k < b.len() {
+            let c = b[k];
+            match quote {
+                Some(q) => {
+                    if c == q {
+                        quote = None;
+                    }
+                }
+                None => {
+                    if c == b'"' || c == b'\'' {
+                        quote = Some(c);
+                    } else if c == b'>' {
+                        break;
+                    }
+                }
+            }
+            k += 1;
+        }
+        if k >= b.len() {
+            break;
+        }
+        let self_closing = b[k - 1] == b'/';
+        let end = k + 1;
+        flush(&mut out, &html[text_start..i]);
+        if !closing && !self_closing && is_skipped_content_tag(&name) {
+            let mut depth = 1usize;
+            let mut pos = end;
+            let mut close_end = b.len();
+            let close_pat = format!("</{name}");
+            let open_pat = format!("<{name}");
+            while pos < b.len() {
+                let Some(rel) = html[pos..].find('<') else { break };
+                let p = pos + rel;
+                let rest = html[p..].to_ascii_lowercase();
+                if rest.starts_with(&close_pat)
+                    && rest[close_pat.len()..].chars().next().map(|c| c == '>' || c.is_whitespace()).unwrap_or(true)
+                {
+                    depth -= 1;
+                    let e = html[p..].find('>').map(|x| p + x + 1).unwrap_or(b.len());
+                    if depth == 0 {
+                        close_end = e;
+                        break;
+                    }
+                    pos = e;
+                    continue;
+                } else if name == "svg"
+                    && rest.starts_with(&open_pat)
+                    && rest[open_pat.len()..].chars().next().map(|c| c == '>' || c == '/' || c.is_whitespace()).unwrap_or(false)
+                {
+                    let e = html[p..].find('>').map(|x| p + x + 1).unwrap_or(b.len());
+                    if !html[p..e].ends_with("/>") {
+                        depth += 1;
+                    }
+                    pos = e;
+                    continue;
+                }
+                pos = p + 1;
+            }
+            out.push_str(&html[i..close_end]);
+            i = close_end;
+            text_start = i;
+            continue;
+        }
+        out.push_str(&html[i..end]);
+        i = end;
+        text_start = i;
+    }
+    flush(&mut out, &html[text_start..]);
+    out
+}
+
 /// Preprocesses an HTML document. Returns None when nothing needed changing.
 fn preprocess_html_extra(html: &str, extra_css: &str, append_extra: bool) -> Option<String> {
     let mut out = html.to_string();
@@ -76,6 +370,12 @@ fn preprocess_html_extra(html: &str, extra_css: &str, append_extra: bool) -> Opt
     }
     if fixed != out {
         out = fixed;
+        changed = true;
+    }
+
+    let wrapped = wrap_arabic_runs(&out);
+    if wrapped != out {
+        out = wrapped;
         changed = true;
     }
 
@@ -2134,10 +2434,10 @@ mod tests {
     fn rtl_lists_get_right_side_markers_and_ltr_lists_stay() {
         let html = "<html dir=\"rtl\"><head><style>.plain{list-style:none}</style></head><body><ul><li>یک</li><li>دو</li></ul><ol><li>اول</li><li>دوم</li></ol><ol class=\"plain\"><li>بی نشان</li></ol><ul dir=\"ltr\"><li>left</li></ul></body></html>";
         let out = preprocess_html(html).expect("changed");
-        assert!(out.contains("<li><span class=\"sumatrust-marker\" style=\"margin-left:6px\">&#8226;</span> یک"), "{out}");
-        assert!(out.contains(">1.</span> اول"), "{out}");
-        assert!(out.contains(">2.</span> دوم"), "{out}");
-        assert!(out.contains("<li>بی نشان</li>"), "{out}");
+        assert!(out.contains("<li><span class=\"sumatrust-marker\" style=\"margin-left:6px\">&#8226;</span> <span class=\"sr-fa\">یک</span>"), "{out}");
+        assert!(out.contains(">1.</span> <span class=\"sr-fa\">اول</span>"), "{out}");
+        assert!(out.contains(">2.</span> <span class=\"sr-fa\">دوم</span>"), "{out}");
+        assert!(out.contains("<li><span class=\"sr-fa\">بی نشان</span></li>"), "{out}");
         assert!(out.contains("<li>left</li>"), "{out}");
     }
 
@@ -2311,6 +2611,32 @@ mod tests {
         assert_eq!(over.trim(), ".hero { background: #1f6feb !important; }");
     }
 
+
+    #[test]
+    fn arabic_runs_are_wrapped_for_script_fonts() {
+        let html = "<html><body><p>جستجو هم‌زمان روی نام (مثلاً Emirates) و چه کد خام (مثلاً EK)</p></body></html>";
+        let out = preprocess_html(html).expect("changed");
+        assert!(out.contains("<span class=\"sr-fa\">جستجو هم‌زمان روی نام (مثلاً</span> Emirates) <span class=\"sr-fa\">و چه کد خام (مثلاً</span> EK)"), "{out}");
+    }
+
+    #[test]
+    fn zwnj_words_stay_in_one_span() {
+        let out = wrap_arabic_runs("<p>می‌شود و شرط‌ها و صفحه‌ی بعد</p>");
+        assert_eq!(out, "<p><span class=\"sr-fa\">می‌شود و شرط‌ها و صفحه‌ی بعد</span></p>");
+        let out = wrap_arabic_runs("<p>می&zwnj;شود &#x0645;&#1740;&zwj;</p>");
+        assert_eq!(out, "<p><span class=\"sr-fa\">می&zwnj;شود &#x0645;&#1740;&zwj;</span></p>");
+        let out = wrap_arabic_runs("<p>وضعیت (Status)</p><p>اقدام (Action)</p>");
+        assert_eq!(out, "<p><span class=\"sr-fa\">وضعیت</span> (Status)</p><p><span class=\"sr-fa\">اقدام</span> (Action)</p>");
+    }
+
+    #[test]
+    fn arabic_wrapping_skips_markup_scripts_styles_svg_and_title() {
+        let html = "<html><head><title>فارسی</title><style>p::before{content:\"فارسی\"}</style></head><body><!-- فارسی --><svg><text>فارسی</text></svg><script>var a = \"فارسی\";</script><p title=\"فارسی\">فارسی</p></body></html>";
+        let out = wrap_arabic_runs(html);
+        assert_eq!(out.matches("sr-fa").count(), 1, "{out}");
+        assert!(out.contains("<p title=\"فارسی\"><span class=\"sr-fa\">فارسی</span></p>"), "{out}");
+        assert_eq!(wrap_arabic_runs("<p>English only</p>"), "<p>English only</p>");
+    }
 }
 
 /// A preprocessed copy written next to the original HTML file so relative resources keep working.
