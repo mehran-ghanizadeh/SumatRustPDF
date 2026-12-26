@@ -5,7 +5,7 @@ use gpui::{
 };
 use std::path::Path;
 use sumatrust_core::color::{background_rgb, text_rgb};
-use sumatrust_core::model::{AccentPreset, RenderMode, Rgb, ZoomMode};
+use sumatrust_core::model::{AccentPreset, RenderMode, ZoomMode};
 
 impl SumatRustApp {
     pub(crate) fn render_overlays(
@@ -265,7 +265,8 @@ impl SumatRustApp {
 
         let mut accent_row = div().flex().flex_wrap().gap(px(8.0));
         for (idx, preset) in AccentPreset::PRESETS.iter().enumerate() {
-            let swatch_rgb = Rgb::from_hex(preset.hex).unwrap_or(Rgb::new(0x35, 0x74, 0xC7));
+            // Preview the accent as it renders in the currently active app theme.
+            let swatch_color = crate::theme::Theme::accent_for_theme(preset.hex, self.settings.app_theme);
             let is_selected = current_accent.eq_ignore_ascii_case(preset.hex);
             let hex = preset.hex.to_string();
 
@@ -299,7 +300,7 @@ impl SumatRustApp {
                             .w(px(22.0))
                             .h(px(22.0))
                             .rounded(px(11.0))
-                            .bg(rgb(swatch_rgb.to_u32()))
+                            .bg(swatch_color)
                             .border_1()
                             .border_color(if is_selected {
                                 rgb(0xFFFFFF)
