@@ -13,6 +13,8 @@ libchm = "0.3"
 encoding_rs = "0.8"
 mobi = "0.8"
 rars = "0.13"
+usvg = { version = "=0.49.0", default-features = false, features = ["text", "writer"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 zip = { version = "2", default-features = false }

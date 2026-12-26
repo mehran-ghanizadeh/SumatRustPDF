@@ -2,6 +2,7 @@
 //! inside a per-document temporary staging directory.
 
 pub mod cbr;
+pub mod html_fix;
 pub mod chm;
 pub mod mobi;
 pub mod mhtml;

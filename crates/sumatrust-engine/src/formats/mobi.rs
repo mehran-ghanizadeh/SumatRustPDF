@@ -372,7 +372,8 @@ pub fn stage_mobi(path: &Path) -> Result<(StagingDir, PathBuf), String> {
     let (body, headings) = anchor_headings(&body);
 
     let doc = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><meta charset=\"utf-8\"/><title>{}</title><style>img {{ max-width: 100%; }}</style></head><body>{}</body></html>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"{}><head><meta charset=\"utf-8\"/><title>{}</title><style>img {{ max-width: 100%; }}</style></head><body>{}</body></html>\n",
+        root_direction_attr(&html),
         escape_html(&title),
         body
     );
@@ -409,6 +410,7 @@ pub fn stage_mobi(path: &Path) -> Result<(StagingDir, PathBuf), String> {
     );
     zip.add("OEBPS/content.opf", opf.as_bytes());
     zip.add("OEBPS/toc.ncx", build_ncx(&title, &headings).as_bytes());
+    let doc = crate::formats::html_fix::preprocess_html(&doc).unwrap_or(doc);
     zip.add("OEBPS/book.html", doc.as_bytes());
     for img in &images {
         zip.add(&format!("OEBPS/{}", img.name), &img.data);
@@ -905,4 +907,40 @@ pub(crate) mod tests {
         let staged = staged_html(&data, "huff.mobi");
         assert!(staged.contains("HuffCDIC ending marker"), "{staged}");
     }
+}
+
+
+/// Keeps dir/lang from the original <html> or <body> tag, which extract_body would otherwise drop.
+fn root_direction_attr(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::new();
+    for tag in ["<html", "<body"] {
+        if let Some(s) = lower.find(tag) {
+            if let Some(e) = lower[s..].find('>') {
+                let src = &html[s..s + e + 1];
+                for attr in ["dir", "lang"] {
+                    let key = format!(" {attr}=\"");
+                    if out.contains(&key) {
+                        continue;
+                    }
+                    let lsrc = src.to_ascii_lowercase();
+                    if let Some(a) = lsrc.find(&format!(" {attr}=")) {
+                        let rest = src[a + attr.len() + 2..].trim_start();
+                        let rest = rest.trim_start_matches(|c| c == '"' || c == '\'');
+                        let end = rest
+                            .find(|c: char| c == '"' || c == '\'' || c == ' ' || c == '>')
+                            .unwrap_or(rest.len());
+                        let val: String = rest[..end]
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+                            .collect();
+                        if !val.is_empty() {
+                            out.push_str(&format!(" {attr}=\"{val}\""));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }

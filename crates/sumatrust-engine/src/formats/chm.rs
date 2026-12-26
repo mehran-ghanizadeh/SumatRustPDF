@@ -59,7 +59,7 @@ pub fn stage_chm(path: &Path) -> Result<(StagingDir, PathBuf, PathBuf), String> 
         let is_html = is_html_name(&lower);
         let is_text = lower.ends_with(".css") || lower.ends_with(".hhc") || lower.ends_with(".hhk");
         let out_data: Vec<u8> = if is_html {
-            normalize_html(&decode_text(&data)).into_bytes()
+            { let html = normalize_html(&decode_text(&data)); crate::formats::html_fix::preprocess_html(&html).unwrap_or(html).into_bytes() }
         } else if is_text {
             decode_text(&data).into_bytes()
         } else {
