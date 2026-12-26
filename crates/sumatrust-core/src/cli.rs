@@ -1,4 +1,4 @@
-/// Parsed command-line launch intent (matches SumatraloniaPDF, plus --register/--unregister).
+/// Parsed command-line launch intent (supports --register and --unregister).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CommandLineArgs {
     pub file_path: Option<String>,

@@ -1,3 +1,16 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsCategory {
+    Appearance,
+    Fonts,
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FontDropdown {
+    Persian,
+    English,
+}
+
 use crate::app::SumatRustApp;
 use crate::palette::{build_palette_items, filter_palette_items};
 use gpui::{
@@ -72,7 +85,16 @@ impl SumatRustApp {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _window, cx| {
+                    if this.font_dropdown.is_some() {
+                        this.font_dropdown = None;
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }),
+            )
             .child(menu_item("hm-open", "Open…", "Ctrl+O").on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
@@ -383,7 +405,7 @@ impl SumatRustApp {
 
         let modal = div()
             .id("settings-modal")
-            .w(px(520.0))
+            .w(px(640.0))
             .p(px(22.0))
             .rounded(px(10.0))
             .bg(t.panel_bg)
@@ -430,6 +452,40 @@ impl SumatRustApp {
                     ),
             )
             .child({
+                let cat = self.settings_category;
+                let item = |id: &'static str, label: &'static str, value: SettingsCategory| {
+                    let active = cat == value;
+                    div()
+                        .id(id)
+                        .h(px(28.0))
+                        .px(px(12.0))
+                        .rounded(px(5.0))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .bg(if active { t.accent } else { t.input_bg })
+                        .text_color(if active { t.accent_fg } else { t.chrome_fg })
+                        .when(!active, |el| el.hover(move |s| s.bg(t.hover_bg)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _window, cx| {
+                                this.settings_category = value;
+                                this.font_dropdown = None;
+                                cx.notify();
+                            }),
+                        )
+                        .child(label)
+                };
+                div()
+                    .flex()
+                    .gap(px(6.0))
+                    .child(item("settings-cat-appearance", "Appearance", SettingsCategory::Appearance))
+                    .child(item("settings-cat-fonts", "Fonts", SettingsCategory::Fonts))
+                    .child(item("settings-cat-system", "System", SettingsCategory::System))
+            })
+            .when(self.settings_category == SettingsCategory::Appearance, |el| el.child({
                 use sumatrust_core::persistence::AppTheme;
                 let current_app_theme = self.settings.app_theme;
                 let theme_pill = |id: &'static str, label: &'static str, value: AppTheme| {
@@ -507,8 +563,8 @@ impl SumatRustApp {
                             .child("PAGE COLOR MODE"),
                     )
                     .child(theme_row),
-            )
-            .child(
+            ))
+            .when(self.settings_category == SettingsCategory::System, |el| el.child(
                 div()
                     .flex()
                     .flex_col()
@@ -575,7 +631,10 @@ impl SumatRustApp {
                                 .child(SharedString::from(status)),
                         )
                     }),
-            )
+            ))
+            .when(self.settings_category == SettingsCategory::Fonts, |el| {
+                el.child(self.render_font_settings(cx))
+            })
             .child(
                 div()
                     .flex()
@@ -995,6 +1054,258 @@ impl SumatRustApp {
                 }),
             )
             .child(card)
+            .into_any_element()
+    }
+}
+
+impl SumatRustApp {
+
+    fn render_font_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let persian_on = self.settings.override_persian_font;
+        let english_on = self.settings.override_english_font;
+        let persian_label = self.settings.persian_font.label();
+        let english_label = self.settings.english_font.label();
+        let open = self.font_dropdown;
+
+        let checkbox = |id: &'static str, checked: bool| {
+            div()
+                .id(id)
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(if checked { t.accent } else { t.hairline })
+                .bg(if checked { t.accent } else { t.input_bg })
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_xs()
+                .text_color(t.accent_fg)
+                .child(if checked { "✓" } else { "" })
+        };
+
+        let dropdown_button = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .h(px(30.0))
+                .min_w(px(180.0))
+                .px(px(10.0))
+                .rounded(px(5.0))
+                .bg(t.input_bg)
+                .border_1()
+                .border_color(t.hairline)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .text_xs()
+                .text_color(t.chrome_fg)
+                .hover(move |s| s.border_color(t.accent))
+                .child(label)
+                .child(
+                    gpui::svg()
+                        .path("icons/chevron-down.svg")
+                        .w(px(12.0))
+                        .h(px(12.0))
+                        .text_color(t.muted_fg),
+                )
+        };
+
+        let mut persian_menu = div()
+            .absolute()
+            .top(px(34.0))
+            .right_0()
+            .w(px(190.0))
+            .p(px(4.0))
+            .rounded(px(6.0))
+            .bg(t.panel_bg)
+            .border_1()
+            .border_color(t.hairline)
+            .shadow(t.menu_shadow())
+            .flex()
+            .flex_col()
+            .gap(px(2.0));
+        for (idx, font) in sumatrust_core::fonts::PersianFont::ALL.iter().copied().enumerate() {
+            let selected = self.settings.persian_font == font;
+            persian_menu = persian_menu.child(
+                div()
+                    .id(("persian-font", idx))
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .rounded(px(4.0))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .bg(if selected { t.surface_elevated } else { t.panel_bg })
+                    .text_color(t.chrome_fg)
+                    .hover(move |s| s.bg(t.hover_bg))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            this.settings.persian_font = font;
+                            this.font_dropdown = None;
+                            this.apply_font_settings(cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(font.label()),
+            );
+        }
+
+        let mut english_menu = div()
+            .absolute()
+            .top(px(34.0))
+            .right_0()
+            .w(px(190.0))
+            .p(px(4.0))
+            .rounded(px(6.0))
+            .bg(t.panel_bg)
+            .border_1()
+            .border_color(t.hairline)
+            .shadow(t.menu_shadow())
+            .flex()
+            .flex_col()
+            .gap(px(2.0));
+        for (idx, font) in sumatrust_core::fonts::EnglishFont::ALL.iter().copied().enumerate() {
+            let selected = self.settings.english_font == font;
+            english_menu = english_menu.child(
+                div()
+                    .id(("english-font", idx))
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .rounded(px(4.0))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .bg(if selected { t.surface_elevated } else { t.panel_bg })
+                    .text_color(t.chrome_fg)
+                    .hover(move |s| s.bg(t.hover_bg))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            this.settings.english_font = font;
+                            this.font_dropdown = None;
+                            this.apply_font_settings(cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(font.label()),
+            );
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.muted_fg)
+                    .child("Reflowable documents (HTML, EPUB, CHM, MOBI, MHTML, FB2, TXT). PDF, XPS, and comics are not affected."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                checkbox("persian-font-override", persian_on).on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.settings.override_persian_font = !this.settings.override_persian_font;
+                                        this.font_dropdown = None;
+                                        this.apply_font_settings(cx);
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(t.chrome_fg)
+                                    .child("Persian Font"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .child(
+                                dropdown_button("persian-font-dropdown", persian_label).on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.font_dropdown = if this.font_dropdown == Some(FontDropdown::Persian) {
+                                            None
+                                        } else {
+                                            Some(FontDropdown::Persian)
+                                        };
+                                        cx.notify();
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                            )
+                            .when(open == Some(FontDropdown::Persian), |el| el.child(persian_menu)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                checkbox("english-font-override", english_on).on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.settings.override_english_font = !this.settings.override_english_font;
+                                        this.font_dropdown = None;
+                                        this.apply_font_settings(cx);
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(t.chrome_fg)
+                                    .child("English Font"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .child(
+                                dropdown_button("english-font-dropdown", english_label).on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _ev, _window, cx| {
+                                        this.font_dropdown = if this.font_dropdown == Some(FontDropdown::English) {
+                                            None
+                                        } else {
+                                            Some(FontDropdown::English)
+                                        };
+                                        cx.notify();
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                            )
+                            .when(open == Some(FontDropdown::English), |el| el.child(english_menu)),
+                    ),
+            )
             .into_any_element()
     }
 }

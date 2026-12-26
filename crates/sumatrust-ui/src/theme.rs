@@ -2,7 +2,7 @@ use gpui::{px, rgb, rgba, BoxShadow, Hsla};
 use sumatrust_core::model::{AccentPreset, Rgb};
 use sumatrust_core::persistence::AppTheme;
 
-/// Color tokens combining SumatraloniaPDF's dark chrome with kitab's calm reading-first desk & hairlines.
+/// Color tokens combining the dark chrome with kitab's calm reading-first desk & hairlines.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     pub title_bg: Hsla,

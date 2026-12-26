@@ -57,7 +57,7 @@ impl Rotation {
     }
 }
 
-/// Color treatment applied to rendered pages (ported from SumatraloniaPDF).
+/// Color treatment applied to rendered pages (used by the reader).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum RenderMode {
     #[default]
@@ -138,7 +138,7 @@ impl Rgb {
     }
 }
 
-/// Accent color preset (matches SumatraloniaPDF's 8 swatches).
+/// Accent color preset (includes the preset swatches).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccentPreset {
     pub name: &'static str,

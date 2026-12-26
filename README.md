@@ -17,6 +17,8 @@
 - **MOBI e-books** (`.mobi`, `.prc`, `.azw`) with embedded images and a table of contents built from headings. DRM-protected files show a clear error.
 - **CBR comics** (`.cbr`, RAR archives) with pages in natural order (`page2` before `page10`).
 - **Single standalone `.exe`** (about 22 MB) with no third-party DLLs. No administrator rights are required.
+- **Categorized Settings** (Appearance, Fonts, System) with theme, accent, page color, and file-association controls.
+- **Embedded Persian fonts** (Vazirmatn, Sahel, Estedad, Gandom) so Persian/Arabic text renders in the UI and in reflowable documents (HTML, EPUB, CHM, MOBI, MHTML, FB2, TXT). Optional Persian and English font overrides apply only to those reflowable formats.
 - **Dark and Light app themes**, plus **14 accent colors** that adapt to the active theme (lighter on Dark, darker on Light).
 - **5 page color modes**: Original, Light, Dark (keeps image colors), Sepia, and Calculator.
 - **Multi-tab custom titlebar** with soft shadows on menus and dropdowns.

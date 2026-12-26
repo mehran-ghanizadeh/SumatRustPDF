@@ -59,6 +59,10 @@ fn main() {
         .with_assets(sumatrust_ui::icons::EmbeddedAssets)
         .run(move |cx: &mut App| {
         register_keybindings(cx);
+        let _ = cx.text_system().add_fonts(vec![
+            std::borrow::Cow::Borrowed(sumatrust_core::fonts::VAZIRMATN_REGULAR),
+            std::borrow::Cow::Borrowed(sumatrust_core::fonts::VAZIRMATN_BOLD),
+        ]);
 
         let bounds = Bounds::centered(None, size(px(1240.0), px(880.0)), cx);
         let engine_for_window = Arc::clone(&engine);
