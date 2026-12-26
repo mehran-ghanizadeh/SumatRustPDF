@@ -14,7 +14,7 @@ pub(crate) enum FontDropdown {
 use crate::app::SumatRustApp;
 use crate::palette::{build_palette_items, filter_palette_items};
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
+    deferred, div, prelude::*, px, rgb, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
 };
 use std::path::Path;
 use sumatrust_core::color::{background_rgb, text_rgb};
@@ -403,89 +403,11 @@ impl SumatRustApp {
             );
         }
 
-        let modal = div()
-            .id("settings-modal")
-            .w(px(640.0))
-            .p(px(22.0))
-            .rounded(px(10.0))
-            .bg(t.panel_bg)
-            .border_1()
-            .border_color(t.hairline)
-            .shadow(t.menu_shadow())
+        let appearance_pane = div()
             .flex()
             .flex_col()
             .gap(px(18.0))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.chrome_fg)
-                            .child("Settings"),
-                    )
-                    .child(
-                        div()
-                            .id("settings-close")
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .rounded(px(4.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(t.muted_fg)
-                            .hover(move |s| s.bg(t.hover_bg).text_color(t.chrome_fg))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _ev, _window, cx| {
-                                    this.settings_open = false;
-                                    cx.notify();
-                                }),
-                            )
-                            .child("✕"),
-                    ),
-            )
             .child({
-                let cat = self.settings_category;
-                let item = |id: &'static str, label: &'static str, value: SettingsCategory| {
-                    let active = cat == value;
-                    div()
-                        .id(id)
-                        .h(px(28.0))
-                        .px(px(12.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .bg(if active { t.accent } else { t.input_bg })
-                        .text_color(if active { t.accent_fg } else { t.chrome_fg })
-                        .when(!active, |el| el.hover(move |s| s.bg(t.hover_bg)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _ev, _window, cx| {
-                                this.settings_category = value;
-                                this.font_dropdown = None;
-                                cx.notify();
-                            }),
-                        )
-                        .child(label)
-                };
-                div()
-                    .flex()
-                    .gap(px(6.0))
-                    .child(item("settings-cat-appearance", "Appearance", SettingsCategory::Appearance))
-                    .child(item("settings-cat-fonts", "Fonts", SettingsCategory::Fonts))
-                    .child(item("settings-cat-system", "System", SettingsCategory::System))
-            })
-            .when(self.settings_category == SettingsCategory::Appearance, |el| el.child({
                 use sumatrust_core::persistence::AppTheme;
                 let current_app_theme = self.settings.app_theme;
                 let theme_pill = |id: &'static str, label: &'static str, value: AppTheme| {
@@ -563,8 +485,9 @@ impl SumatRustApp {
                             .child("PAGE COLOR MODE"),
                     )
                     .child(theme_row),
-            ))
-            .when(self.settings_category == SettingsCategory::System, |el| el.child(
+            );
+
+        let system_pane = 
                 div()
                     .flex()
                     .flex_col()
@@ -630,29 +553,199 @@ impl SumatRustApp {
                                 .text_color(t.muted_fg)
                                 .child(SharedString::from(status)),
                         )
-                    }),
-            ))
-            .when(self.settings_category == SettingsCategory::Fonts, |el| {
-                el.child(self.render_font_settings(cx))
-            })
-            .child(
+                    })
+            ;
+
+        let fonts_pane = self.render_font_settings(cx);
+
+        let cat = self.settings_category;
+        let sidebar_item =
+            |id: &'static str, label: &'static str, value: SettingsCategory| {
+                let active = cat == value;
+                let mut indicator = t.accent;
+                indicator.a = 0.16;
                 div()
+                    .id(id)
+                    .h(px(32.0))
+                    .rounded(px(6.0))
                     .flex()
-                    .justify_end()
-                    .pt(px(6.0))
+                    .items_center()
+                    .gap(px(8.0))
+                    .pl(px(8.0))
+                    .pr(px(10.0))
+                    .cursor_pointer()
+                    .text_sm()
+                    .when(active, |el| {
+                        el.bg(indicator)
+                            .text_color(t.accent)
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(!active, |el| {
+                        el.text_color(t.chrome_fg).hover(move |s| s.bg(t.hover_bg))
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            this.settings_category = value;
+                            this.font_dropdown = None;
+                            cx.notify();
+                        }),
+                    )
                     .child(
                         div()
-                            .id("settings-done")
-                            .h(px(30.0))
-                            .px(px(16.0))
-                            .rounded(px(5.0))
-                            .bg(t.accent)
-                            .text_color(t.accent_fg)
+                            .w(px(3.0))
+                            .h(px(16.0))
+                            .rounded(px(1.5))
+                            .when(active, |el| el.bg(t.accent)),
+                    )
+                    .child(label)
+            };
+
+        let sidebar = div()
+            .id("settings-sidebar")
+            .w(px(164.0))
+            .flex_shrink_0()
+            .h_full()
+            .p(px(10.0))
+            .bg(t.sidebar_bg)
+            .border_r_1()
+            .border_color(t.hairline)
+            .rounded_bl(px(9.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .px(px(10.0))
+                    .pt(px(4.0))
+                    .pb(px(8.0))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.muted_fg)
+                    .child("CATEGORIES"),
+            )
+            .child(sidebar_item(
+                "settings-cat-appearance",
+                "Appearance",
+                SettingsCategory::Appearance,
+            ))
+            .child(sidebar_item(
+                "settings-cat-fonts",
+                "Fonts",
+                SettingsCategory::Fonts,
+            ))
+            .child(sidebar_item(
+                "settings-cat-system",
+                "System",
+                SettingsCategory::System,
+            ));
+
+        let done_row = div()
+            .flex_shrink_0()
+            .flex()
+            .justify_end()
+            .px(px(22.0))
+            .py(px(12.0))
+            .border_t_1()
+            .border_color(t.hairline)
+            .child(
+                div()
+                    .id("settings-done")
+                    .h(px(30.0))
+                    .px(px(16.0))
+                    .rounded(px(5.0))
+                    .bg(t.accent)
+                    .text_color(t.accent_fg)
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.settings_open = false;
+                            cx.notify();
+                        }),
+                    )
+                    .child("Done"),
+            );
+
+        let content = div()
+            .id("settings-content")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("settings-content-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .on_scroll(|_ev, _window, cx| {
+                        // Keep wheel scrolling inside the settings pane.
+                        cx.stop_propagation();
+                    })
+                    .p(px(22.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(18.0))
+                    .when(cat == SettingsCategory::Appearance, |el| {
+                        el.child(appearance_pane)
+                    })
+                    .when(cat == SettingsCategory::Fonts, |el| el.child(fonts_pane))
+                    .when(cat == SettingsCategory::System, |el| el.child(system_pane)),
+            )
+            .child(done_row);
+
+        let modal = div()
+            .id("settings-modal")
+            .w(px(740.0))
+            .h(px(500.0))
+            .max_w_full()
+            .max_h_full()
+            .rounded(px(10.0))
+            .bg(t.panel_bg)
+            .border_1()
+            .border_color(t.hairline)
+            .shadow(t.menu_shadow())
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .h(px(46.0))
+                    .pl(px(18.0))
+                    .pr(px(12.0))
+                    .border_b_1()
+                    .border_color(t.hairline)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.chrome_fg)
+                            .child("Settings"),
+                    )
+                    .child(
+                        div()
+                            .id("settings-close")
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .rounded(px(4.0))
                             .flex()
                             .items_center()
+                            .justify_center()
                             .cursor_pointer()
                             .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.muted_fg)
+                            .hover(move |s| s.bg(t.hover_bg).text_color(t.chrome_fg))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _ev, _window, cx| {
@@ -660,8 +753,17 @@ impl SumatRustApp {
                                     cx.notify();
                                 }),
                             )
-                            .child("Done"),
+                            .child("✕"),
                     ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .child(sidebar)
+                    .child(content),
             );
 
         div()
@@ -1254,7 +1356,11 @@ impl SumatRustApp {
                                     }),
                                 ),
                             )
-                            .when(open == Some(FontDropdown::Persian), |el| el.child(persian_menu)),
+                            .when(open == Some(FontDropdown::Persian), |el| {
+                                // Deferred so the open menu paints above later siblings (the other
+                                // font row) and is not clipped by the scrollable content pane.
+                                el.child(deferred(persian_menu).with_priority(2))
+                            }),
                     ),
             )
             .child(
@@ -1303,7 +1409,11 @@ impl SumatRustApp {
                                     }),
                                 ),
                             )
-                            .when(open == Some(FontDropdown::English), |el| el.child(english_menu)),
+                            .when(open == Some(FontDropdown::English), |el| {
+                                // Deferred so the open menu paints above later siblings (the other
+                                // font row) and is not clipped by the scrollable content pane.
+                                el.child(deferred(english_menu).with_priority(2))
+                            }),
                     ),
             )
             .into_any_element()
