@@ -1,4 +1,4 @@
-use gpui::{rgb, rgba, Hsla};
+use gpui::{px, rgb, rgba, BoxShadow, Hsla};
 use sumatrust_core::model::{AccentPreset, Rgb};
 use sumatrust_core::persistence::AppTheme;
 
@@ -24,6 +24,8 @@ pub struct Theme {
     pub backdrop: Hsla,
     pub accent: Hsla,
     pub accent_fg: Hsla,
+    /// Whether this theme is the Dark app theme (used for theme-tuned shadows).
+    pub is_dark: bool,
 }
 
 impl Theme {
@@ -83,6 +85,7 @@ impl Theme {
             backdrop: rgba(0x00000055).into(),
             accent: Self::accent_for_theme(hex, AppTheme::Light),
             accent_fg: rgb(0xFFFFFF).into(),
+            is_dark: false,
         }
     }
 
@@ -116,6 +119,23 @@ impl Theme {
             backdrop: rgba(0x00000088).into(),
             accent,
             accent_fg: rgb(fg_rgb.to_u32()).into(),
+            is_dark: true,
+        }
+    }
+}
+
+impl Theme {
+    /// Very soft, diffused two-layer drop shadow for menus, dropdowns, and floating panels.
+    pub fn menu_shadow(&self) -> Vec<BoxShadow> {
+        let layer = |offset_y: f32, blur: f32, color: u32| {
+            BoxShadow::new(px(0.0), px(offset_y), rgba(color).into())
+                .blur_radius(px(blur))
+                .spread_radius(px(0.0))
+        };
+        if self.is_dark {
+            vec![layer(10.0, 28.0, 0x00000048), layer(2.0, 8.0, 0x00000028)]
+        } else {
+            vec![layer(8.0, 24.0, 0x00000018), layer(2.0, 6.0, 0x0000000F)]
         }
     }
 }
@@ -154,5 +174,23 @@ mod tests {
         let light = Theme::adapt_accent_for_theme(base, AppTheme::Light);
         assert!((dark.l - (base.l + 0.07)).abs() < 1e-5);
         assert!((light.l - (base.l - 0.08)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn menu_shadow_has_two_soft_layers_softer_on_light() {
+        let dark = Theme::build(AppTheme::Dark, AccentPreset::DEFAULT_HEX);
+        let light = Theme::build(AppTheme::Light, AccentPreset::DEFAULT_HEX);
+        assert!(dark.is_dark && !light.is_dark);
+        let ds = dark.menu_shadow();
+        let ls = light.menu_shadow();
+        assert_eq!(ds.len(), 2);
+        assert_eq!(ls.len(), 2);
+        for sh in ds.iter().chain(ls.iter()) {
+            assert!(sh.blur_radius > px(0.0));
+            assert!(!sh.inset);
+        }
+        for (d, l) in ds.iter().zip(ls.iter()) {
+            assert!(l.color.a < d.color.a, "light shadow should be softer");
+        }
     }
 }

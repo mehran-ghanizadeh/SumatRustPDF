@@ -1425,7 +1425,7 @@ impl Render for SumatRustApp {
                         .bg(t.panel_bg)
                         .border_1()
                         .border_color(t.accent)
-                        .shadow_md()
+                        .shadow(t.menu_shadow())
                         .flex()
                         .items_center()
                         .gap(px(10.0))
