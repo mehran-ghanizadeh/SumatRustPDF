@@ -42,6 +42,16 @@ pub fn stage_chm(path: &Path) -> Result<(StagingDir, PathBuf, PathBuf), String> 
         system_default = parse_system_default_topic(&sys);
     }
 
+    let mut all_css = String::new();
+    for entry in &entries {
+        if entry.path.to_ascii_lowercase().ends_with(".css") {
+            if let Ok(data) = chm.read(entry) {
+                all_css.push_str(&decode_text(&data));
+                all_css.push('\n');
+            }
+        }
+    }
+
     for entry in entries {
         if entry.length == 0 {
             continue;
@@ -59,9 +69,10 @@ pub fn stage_chm(path: &Path) -> Result<(StagingDir, PathBuf, PathBuf), String> 
         let is_html = is_html_name(&lower);
         let is_text = lower.ends_with(".css") || lower.ends_with(".hhc") || lower.ends_with(".hhk");
         let out_data: Vec<u8> = if is_html {
-            { let html = normalize_html(&decode_text(&data)); crate::formats::html_fix::preprocess_html(&html).unwrap_or(html).into_bytes() }
+            { let html = normalize_html(&decode_text(&data)); crate::formats::html_fix::preprocess_html_with_css(&html, &all_css).unwrap_or(html).into_bytes() }
         } else if is_text {
-            decode_text(&data).into_bytes()
+            let text = decode_text(&data);
+            if lower.ends_with(".css") { crate::formats::html_fix::rewrite_inline_block_css(&text).into_bytes() } else { text.into_bytes() }
         } else {
             data
         };

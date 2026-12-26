@@ -26,7 +26,7 @@ fn contains_arabic(s: &str) -> bool {
 }
 
 /// Preprocesses an HTML document. Returns None when nothing needed changing.
-pub fn preprocess_html(html: &str) -> Option<String> {
+fn preprocess_html_extra(html: &str, extra_css: &str, append_extra: bool) -> Option<String> {
     let mut out = html.to_string();
     let mut changed = false;
 
@@ -53,7 +53,30 @@ pub fn preprocess_html(html: &str) -> Option<String> {
         }
     }
 
+    let mut fixed = fix_inline_block(&out, extra_css);
+    if append_extra {
+        let overrides = inline_block_overrides(extra_css);
+        if !overrides.is_empty() {
+            // Linked stylesheets are not modified on disk; override only their inline-block rules.
+            let block = format!("<style data-sumatrust=\"linked\">\n{overrides}</style>");
+            let lower = fixed.to_ascii_lowercase();
+            match lower.rfind("</body>") {
+                Some(pos) => fixed.insert_str(pos, &block),
+                None => fixed.push_str(&block),
+            }
+        }
+    }
+    if fixed != out {
+        out = fixed;
+        changed = true;
+    }
+
     if changed { Some(out) } else { None }
+}
+
+/// Preprocesses an HTML document. Returns None when nothing needed changing.
+pub fn preprocess_html(html: &str) -> Option<String> {
+    preprocess_html_extra(html, "", false)
 }
 
 // ---------------------------------------------------------------------------
@@ -1259,6 +1282,400 @@ fn svg_text_to_paths(svg: &str) -> Option<String> {
     Some(out)
 }
 
+
+// ---------------------------------------------------------------------------
+// display:inline-block -> display:inline
+//
+// MuPDF's HTML engine does not support inline-block and lays such boxes out as
+// blocks, so <span class="fa">, <code>, .badge and .pill break onto their own
+// full-width lines. Rewriting them to display:inline keeps them in the text flow.
+// Block-level elements (e.g. <p class="fa">) that were inline-block are pinned to
+// display:block so they keep starting on their own line.
+// ---------------------------------------------------------------------------
+
+
+/// MuPDF paints backgrounds only for block boxes, so an inline-block badge that
+/// becomes inline loses its background. If such a rule paints light text (e.g.
+/// white) on a solid background, recolor the text with that background color so
+/// the label stays visible.
+fn recolor_invisible_inline_labels(css: &str) -> String {
+    let lower = css.to_ascii_lowercase();
+    if !lower.contains("inline-block") {
+        return css.to_string();
+    }
+    let b = css.as_bytes();
+    let mut out = String::with_capacity(css.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'{' {
+            let mut depth = 1;
+            let mut j = i + 1;
+            while j < b.len() && depth > 0 {
+                if b[j] == b'{' { depth += 1; }
+                if b[j] == b'}' { depth -= 1; }
+                j += 1;
+            }
+            let body_end = j.saturating_sub(1).max(i + 1);
+            let body = &css[i + 1..body_end];
+            out.push('{');
+            if !body.contains('{') {
+                out.push_str(&recolor_rule_body(body));
+            } else {
+                out.push_str(&recolor_invisible_inline_labels(body));
+            }
+            if body_end < css.len() && css.as_bytes()[body_end] == b'}' {
+                out.push('}');
+                i = body_end + 1;
+            } else {
+                i = j;
+            }
+            continue;
+        }
+        let ch = css[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn decl_value(decls: &str, prop: &str) -> Option<String> {
+    let mut result = None;
+    for decl in decls.split(';') {
+        if let Some((k, v)) = decl.split_once(':') {
+            if k.trim().eq_ignore_ascii_case(prop) {
+                result = Some(v.trim().to_string());
+            }
+        }
+    }
+    result
+}
+
+fn parse_css_color(v: &str) -> Option<(u8, u8, u8, f32)> {
+    let v = v.trim().to_ascii_lowercase();
+    let v = v.split("!important").next().unwrap_or("").trim().to_string();
+    if v == "white" { return Some((255, 255, 255, 1.0)); }
+    if let Some(hex) = v.strip_prefix('#') {
+        let hex: String = if hex.len() == 3 { hex.chars().flat_map(|c| [c, c]).collect() } else { hex.to_string() };
+        if hex.len() == 6 {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            return Some((r, g, b, 1.0));
+        }
+        return None;
+    }
+    None
+}
+
+fn recolor_rule_body(body: &str) -> String {
+    let Some((d, _)) = display_decl(body) else { return body.to_string() };
+    if d != "inline-block" {
+        return body.to_string();
+    }
+    let Some(color) = decl_value(body, "color") else { return body.to_string() };
+    let Some((r, g, b, _)) = parse_css_color(&color) else { return body.to_string() };
+    let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+    if lum < 220.0 {
+        return body.to_string();
+    }
+    let bg = decl_value(body, "background-color").or_else(|| decl_value(body, "background"));
+    let Some(bg) = bg else { return body.to_string() };
+    let Some((br, bgc, bb, ba)) = parse_css_color(&bg) else { return body.to_string() };
+    if ba < 0.9 {
+        return body.to_string();
+    }
+    let bg_lum = 0.299 * br as f32 + 0.587 * bgc as f32 + 0.114 * bb as f32;
+    if bg_lum > 200.0 {
+        return body.to_string();
+    }
+    let bg_clean = bg.split("!important").next().unwrap_or("").trim();
+    format!("{body};color:{bg_clean} !important")
+}
+fn is_css_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+}
+
+/// Rewrites every "display: inline-block" declaration (any case, any whitespace
+/// around the colon, "!important" preserved) to "display: inline".
+pub fn rewrite_inline_block_css(css: &str) -> String {
+    let lower = css.to_ascii_lowercase();
+    let lb = lower.as_bytes();
+    let mut out = String::with_capacity(css.len());
+    let mut copied = 0;
+    let mut i = 0;
+    while i < lb.len() {
+        if lb[i..].starts_with(b"display")
+            && (i == 0 || !is_css_ident_byte(lb[i - 1]))
+            && (i + 7 >= lb.len() || !is_css_ident_byte(lb[i + 7]))
+        {
+            let mut k = i + 7;
+            while k < lb.len() && lb[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if k < lb.len() && lb[k] == b':' {
+                k += 1;
+                while k < lb.len() && lb[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if lb[k..].starts_with(b"inline-block") {
+                    let end = k + "inline-block".len();
+                    if end >= lb.len() || !is_css_ident_byte(lb[end]) {
+                        out.push_str(&css[copied..k]);
+                        out.push_str("inline");
+                        copied = end;
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&css[copied..]);
+    out
+}
+
+/// Last "display" declaration in a declaration list: Some((value, important)).
+fn display_decl(decls: &str) -> Option<(String, bool)> {
+    let mut result = None;
+    for decl in decls.split(';') {
+        if let Some((k, v)) = decl.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("display") {
+                let v = v.trim().to_ascii_lowercase();
+                let important = v.contains("!important");
+                let value = v.replace("!important", "").trim().to_string();
+                result = Some((value, important));
+            }
+        }
+    }
+    result
+}
+
+fn is_block_level_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "address" | "article" | "aside" | "blockquote" | "center" | "dd" | "details" | "dialog"
+            | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure" | "footer" | "form"
+            | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "header" | "hgroup" | "hr" | "li"
+            | "main" | "nav" | "ol" | "p" | "pre" | "section" | "summary" | "table" | "ul"
+            | "caption"
+    )
+}
+
+fn style_ranges(html: &str, tags: &[Tag]) -> Vec<(usize, usize)> {
+    let lower = html.to_ascii_lowercase();
+    let mut ranges = Vec::new();
+    for t in tags {
+        if t.name == "style" && !t.closing {
+            let start = t.end;
+            let end = lower[start..].find("</style").map(|p| start + p).unwrap_or(html.len());
+            ranges.push((start, end));
+        }
+    }
+    ranges
+}
+
+/// Applies the inline-block fix to an HTML document. "extra_css" holds linked
+/// stylesheets that are not part of the document (used only for matching).
+fn fix_inline_block(html: &str, extra_css: &str) -> String {
+    let tags = scan_tags(html);
+    let ranges = style_ranges(html, &tags);
+    let mut css = String::new();
+    for (s, e) in &ranges {
+        css.push_str(&html[*s..*e]);
+        css.push('\n');
+    }
+    css.push_str(extra_css);
+    let rules = parse_rules(&css);
+
+    let mut edits: Vec<Edit> = Vec::new();
+    let mut stack: Vec<ElemInfo> = Vec::new();
+    for t in &tags {
+        if t.closing {
+            if let Some(pos) = stack.iter().rposition(|e| e.name == t.name) {
+                stack.truncate(pos);
+            }
+            continue;
+        }
+        let src = tag_source(html, t);
+        stack.push(ElemInfo {
+            name: t.name.clone(),
+            classes: classes(src),
+            id: attr(src, "id"),
+        });
+        if is_block_level_tag(&t.name) {
+            let idx = stack.len() - 1;
+            let mut display: Option<(String, bool)> = None;
+            for decls in matched_decls(&rules, &stack, idx) {
+                if let Some((v, imp)) = display_decl(decls) {
+                    let cur_imp = display.as_ref().map(|d| d.1).unwrap_or(false);
+                    if imp || !cur_imp {
+                        display = Some((v, imp));
+                    }
+                }
+            }
+            if let Some(style) = attr(src, "style") {
+                if let Some((v, imp)) = display_decl(&style) {
+                    let cur_imp = display.as_ref().map(|d| d.1).unwrap_or(false);
+                    if imp || !cur_imp || !style.is_empty() {
+                        // Inline styles beat non-important stylesheet rules.
+                        if imp || !cur_imp {
+                            display = Some((v, imp));
+                        }
+                    }
+                }
+            }
+            if let Some((v, imp)) = display {
+                if v == "inline-block" {
+                    // !important so linked-stylesheet overrides cannot undo it.
+                    let decl = "display:block !important";
+                    let _ = imp;
+                    let new_tag = match attr(src, "style") {
+                        Some(style) => {
+                            let trimmed = style.trim().trim_end_matches(';');
+                            let joined = if trimmed.is_empty() {
+                                decl.to_string()
+                            } else {
+                                format!("{trimmed};{decl}")
+                            };
+                            set_attr(src, "style", &joined)
+                        }
+                        None => set_attr(src, "style", decl),
+                    };
+                    edits.push(Edit { start: t.start, end: t.end, text: new_tag });
+                }
+            }
+        }
+        let void = t.self_closing
+            || matches!(
+                t.name.as_str(),
+                "br" | "img" | "hr" | "meta" | "link" | "input" | "col" | "area" | "base" | "wbr" | "source"
+            );
+        if void {
+            stack.pop();
+        }
+    }
+    let out = apply_edits(html, edits);
+
+    let tags = scan_tags(&out);
+    let ranges = style_ranges(&out, &tags);
+    let mut edits: Vec<Edit> = Vec::new();
+    for (s, e) in ranges {
+        let css = &out[s..e];
+        let recolored = recolor_invisible_inline_labels(css);
+        let new = rewrite_inline_block_css(&recolored);
+        if new != css {
+            edits.push(Edit { start: s, end: e, text: new });
+        }
+    }
+    for t in &tags {
+        if t.closing {
+            continue;
+        }
+        let src = tag_source(&out, t);
+        if let Some((_, s, e)) = attr_span(src, "style") {
+            let val = &src[s..e];
+            let new = rewrite_inline_block_css(val);
+            if new != val {
+                edits.push(Edit { start: t.start + s, end: t.start + e, text: new });
+            }
+        }
+    }
+    apply_edits(&out, edits)
+}
+
+
+/// Builds override rules (display:inline !important) for every selector whose
+/// declarations set display:inline-block. Used for linked stylesheets, which are
+/// not rewritten in place, without changing the rest of their cascade.
+fn inline_block_overrides(css: &str) -> String {
+    let clean = strip_css_comments(css);
+    let mut out = String::new();
+    let b = clean.as_bytes();
+    let mut selector = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'{' {
+            let sel = selector.trim().to_string();
+            selector.clear();
+            let mut depth = 1;
+            let mut j = i + 1;
+            while j < b.len() && depth > 0 {
+                if b[j] == b'{' {
+                    depth += 1;
+                } else if b[j] == b'}' {
+                    depth -= 1;
+                }
+                j += 1;
+            }
+            let body_end = j.saturating_sub(1).max(i + 1);
+            let body = &clean[i + 1..body_end];
+            if sel.starts_with('@') {
+                if body.contains('{') {
+                    out.push_str(&inline_block_overrides(body));
+                }
+            } else if display_decl(body).map(|d| d.0 == "inline-block").unwrap_or(false) && !sel.is_empty() {
+                out.push_str(&format!("{sel} {{ display: inline !important; }}\n"));
+            }
+            i = j;
+            continue;
+        }
+        if b[i] == b'}' {
+            selector.clear();
+        } else {
+            let ch = clean[i..].chars().next().unwrap_or(' ');
+            selector.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Preprocesses HTML with extra stylesheet text used for matching (not appended).
+pub fn preprocess_html_with_css(html: &str, extra_css: &str) -> Option<String> {
+    preprocess_html_extra(html, extra_css, false)
+}
+
+/// Linked stylesheets referenced by <link rel="stylesheet">, resolved against base_dir.
+pub fn linked_stylesheets(html: &str, base_dir: Option<&Path>) -> String {
+    let Some(base) = base_dir else { return String::new() };
+    let mut css = String::new();
+    for t in scan_tags(html) {
+        if t.name != "link" || t.closing {
+            continue;
+        }
+        let src = tag_source(html, &t);
+        let rel = attr(src, "rel").unwrap_or_default().to_ascii_lowercase();
+        if !rel.split_whitespace().any(|r| r == "stylesheet") {
+            continue;
+        }
+        let Some(href) = attr(src, "href") else { continue };
+        let lower = href.to_ascii_lowercase();
+        if lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("//") || lower.starts_with("data:") {
+            continue;
+        }
+        let href = href.split(['?', '#']).next().unwrap_or("").replace("%20", " ");
+        let path = if lower.starts_with("file:") {
+            continue;
+        } else {
+            base.join(href.replace('/', std::path::MAIN_SEPARATOR_STR))
+        };
+        if let Ok(bytes) = std::fs::read(&path) {
+            css.push_str(&super::decode_text(&bytes));
+            css.push('\n');
+        }
+    }
+    css
+}
+
+/// Preprocesses an HTML file's text, also considering stylesheets linked from base_dir.
+pub fn preprocess_html_with_base(html: &str, base_dir: Option<&Path>) -> Option<String> {
+    let extra = linked_stylesheets(html, base_dir);
+    preprocess_html_extra(html, &extra, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1318,6 +1735,55 @@ mod tests {
     fn plain_documents_are_untouched() {
         assert!(preprocess_html("<html><body><p>Hello</p><ul><li>a</li></ul><table><tr><td>x</td></tr></table></body></html>").is_none());
     }
+
+    #[test]
+    fn inline_block_css_rewrite_handles_case_whitespace_and_important() {
+        assert_eq!(rewrite_inline_block_css("a{display:inline-block}"), "a{display:inline}");
+        assert_eq!(rewrite_inline_block_css("a{DISPLAY :  INLINE-BLOCK ;}"), "a{DISPLAY :  inline ;}");
+        assert_eq!(
+            rewrite_inline_block_css("a{display:\tinline-block !important}"),
+            "a{display:\tinline !important}"
+        );
+        assert_eq!(rewrite_inline_block_css("a{display:inline-blockish}"), "a{display:inline-blockish}");
+        assert_eq!(rewrite_inline_block_css("a{xdisplay:inline-block}"), "a{xdisplay:inline-block}");
+        assert_eq!(rewrite_inline_block_css("a{display:block}"), "a{display:block}");
+    }
+
+    #[test]
+    fn inline_block_in_style_blocks_and_attributes_becomes_inline() {
+        let html = "<html><head><style>.badge{display:inline-block;color:#fff} code{Display : Inline-Block !important}</style></head><body><p>x <span class=\"badge\" style=\"display:inline-block\">تبلیغ</span> <span style='DISPLAY: inline-block'>y</span></p></body></html>";
+        let out = preprocess_html(html).expect("changed");
+        assert!(!out.to_ascii_lowercase().contains("inline-block"), "{out}");
+        assert!(out.contains(".badge{display:inline;color:#fff}"), "{out}");
+        assert!(out.contains("code{Display : inline !important}"), "{out}");
+        assert!(out.contains("style=\"display:inline\""), "{out}");
+        assert!(out.contains("style='DISPLAY: inline'"), "{out}");
+    }
+
+    #[test]
+    fn block_level_inline_block_elements_stay_blocks() {
+        let html = "<html dir=\"rtl\"><head><style>.fa{direction:ltr;display:inline-block} div.box{display:inline-block !important}</style></head><body><p class=\"fa\">پاراگراف</p><div class=\"box\">جعبه</div><p>متن <span class=\"fa\">Emirates</span></p><p style=\"display:inline-block\">inline style</p></body></html>";
+        let out = preprocess_html(html).expect("changed");
+        assert!(out.contains("<p class=\"fa\" style=\"display:block !important\">"), "{out}");
+        assert!(out.contains("<div class=\"box\" style=\"display:block !important\">"), "{out}");
+        assert!(out.contains("<span class=\"fa\">Emirates</span>"), "inline span untouched: {out}");
+        assert!(out.contains("<p style=\"display:inline;display:block !important\">inline style</p>"), "{out}");
+        assert!(out.contains(".fa{direction:ltr;display:inline}"), "{out}");
+    }
+
+    #[test]
+    fn linked_stylesheet_inline_block_gets_override_rules() {
+        let dir = std::env::temp_dir().join(format!("sumatrust-css-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("site.css"), ".pill{display:inline-block;padding:2px} p.fa{display:inline-block}").unwrap();
+        let html = "<html><head><link rel=\"stylesheet\" href=\"site.css\"></head><body><p class=\"fa\">پاراگراف</p><span class=\"pill\">Admin</span></body></html>";
+        let out = preprocess_html_with_base(html, Some(&dir)).expect("changed");
+        assert!(out.contains(".pill { display: inline !important; }"), "{out}");
+        assert!(out.contains("p.fa { display: inline !important; }"), "{out}");
+        assert!(out.contains("<p class=\"fa\" style=\"display:block !important\">"), "{out}");
+        assert!(out.contains("<link rel=\"stylesheet\" href=\"site.css\">"), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// A preprocessed copy written next to the original HTML file so relative resources keep working.
@@ -1365,6 +1831,18 @@ pub fn preprocess_epub_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let mut entries: Vec<(String, Vec<u8>)> = Vec::with_capacity(archive.len());
     let mut changed = false;
+    // Collect stylesheets first so block-level elements styled inline-block by
+    // external CSS can be kept as blocks.
+    let mut all_css = String::new();
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i).ok()?;
+        if file.name().to_ascii_lowercase().ends_with(".css") {
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).ok()?;
+            all_css.push_str(&super::decode_text(&data));
+            all_css.push('\n');
+        }
+    }
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).ok()?;
         if file.is_dir() {
@@ -1375,12 +1853,20 @@ pub fn preprocess_epub_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
         file.read_to_end(&mut data).ok()?;
         let lower = name.to_ascii_lowercase();
         if lower.ends_with(".xhtml") || lower.ends_with(".html") || lower.ends_with(".htm") {
-            if let Some(new) = preprocess_html_bytes(&data) {
-                data = new;
+            let text = super::decode_text(&data);
+            if let Some(new) = preprocess_html_extra(&text, &all_css, false) {
+                data = new.into_bytes();
                 changed = true;
             }
         } else if lower.ends_with(".css") {
             let text = super::decode_text(&data);
+            let mut text = text;
+            let ib = rewrite_inline_block_css(&text);
+            if ib != text {
+                text = ib;
+                data = text.clone().into_bytes();
+                changed = true;
+            }
             if text.contains("var(") {
                 let resolved = resolve_css_variables(&text);
                 if resolved != text {
@@ -1418,8 +1904,9 @@ pub fn stage_epub_if_needed(path: &Path) -> Option<(super::staging::StagingDir, 
 /// Preprocesses a staged HTML file in place when needed.
 pub fn preprocess_file_in_place(path: &Path) {
     if let Ok(bytes) = std::fs::read(path) {
-        if let Some(new) = preprocess_html_bytes(&bytes) {
-            let _ = std::fs::write(path, new);
+        let text = super::decode_text(&bytes);
+        if let Some(new) = preprocess_html_with_base(&text, path.parent()) {
+            let _ = std::fs::write(path, new.into_bytes());
         }
     }
 }

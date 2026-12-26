@@ -428,7 +428,7 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         "html" | "htm" | "xhtml" => {
             let bytes = std::fs::read(path).map_err(|e| fail(format!("cannot read HTML file: {e}")))?;
             let text = crate::formats::decode_text(&bytes);
-            match crate::formats::html_fix::preprocess_html(&text) {
+            match crate::formats::html_fix::preprocess_html_with_base(&text, path.parent()) {
                 Some(fixed) => {
                     match crate::formats::html_fix::SidecarFile::create_next_to(path, fixed.as_bytes()) {
                         Ok(side) => {
@@ -1364,5 +1364,64 @@ mod tests {
         crate::reflow_fonts::set_reflow_fonts(sumatrust_core::fonts::ReflowFontSettings::default());
         let _ = std::fs::remove_file(path);
 
+    }
+
+
+    fn pixel_hash(pages: &[RenderedPage]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for p in pages {
+            p.width.hash(&mut h);
+            p.height.hash(&mut h);
+            p.bgra.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    fn render_guide_hash(engine: &MuPdfEngine, path: &Path, settings: sumatrust_core::fonts::ReflowFontSettings) -> (u64, usize) {
+        engine.set_reflow_fonts(settings);
+        let (handle, meta) = engine.open(path, None).expect("open guide");
+        let mut pages = Vec::new();
+        for page in 0..meta.page_count {
+            pages.push(engine.render_page(handle, RenderRequest { page, scale: 1.0, rotation: Rotation::Deg0, mode: RenderMode::Original, generation: 1 }).expect("render"));
+        }
+        engine.close(handle);
+        (pixel_hash(&pages), meta.page_count)
+    }
+
+    #[test]
+    fn font_overrides_change_rendered_html_and_disabling_reverts() {
+        let guide = std::env::var_os("SUMATRUST_GUIDE_HTML").map(PathBuf::from).unwrap_or_default();
+        let owned;
+        let path: &Path = if guide.exists() {
+            &guide
+        } else {
+            owned = temp_file(
+                "font-override.html",
+                "<html lang=\"fa\" dir=\"rtl\"><head><meta charset=\"utf-8\"><style>body{font-family:serif}</style></head><body><p>سلام دنیا فارسی و English text sample</p></body></html>".as_bytes(),
+            );
+            &owned
+        };
+        use sumatrust_core::fonts::*;
+        let engine = MuPdfEngine::new();
+        let base = ReflowFontSettings::default();
+        let (h_default, _) = render_guide_hash(&engine, path, base);
+        let (h_vazir, _) = render_guide_hash(&engine, path, ReflowFontSettings { override_persian_font: true, persian_font: PersianFont::Vazirmatn, ..base });
+        let (h_sahel, _) = render_guide_hash(&engine, path, ReflowFontSettings { override_persian_font: true, persian_font: PersianFont::Sahel, ..base });
+        let (h_gandom, _) = render_guide_hash(&engine, path, ReflowFontSettings { override_persian_font: true, persian_font: PersianFont::Gandom, ..base });
+        let (h_estedad, _) = render_guide_hash(&engine, path, ReflowFontSettings { override_persian_font: true, persian_font: PersianFont::Estedad, ..base });
+        let (h_segoe, _) = render_guide_hash(&engine, path, ReflowFontSettings { override_english_font: true, english_font: EnglishFont::SegoeUI, ..base });
+        let (h_consolas, _) = render_guide_hash(&engine, path, ReflowFontSettings { override_english_font: true, english_font: EnglishFont::Consolas, ..base });
+        let (h_georgia, _) = render_guide_hash(&engine, path, ReflowFontSettings { override_english_font: true, english_font: EnglishFont::Georgia, ..base });
+        let (h_back, _) = render_guide_hash(&engine, path, base);
+        engine.set_reflow_fonts(base);
+        assert_ne!(h_vazir, h_sahel, "Sahel should differ from Vazirmatn");
+        assert_ne!(h_vazir, h_gandom, "Gandom should differ from Vazirmatn");
+        assert_ne!(h_sahel, h_gandom, "Gandom should differ from Sahel");
+        assert_ne!(h_estedad, h_gandom, "Estedad should differ from Gandom");
+        assert_ne!(h_segoe, h_consolas, "Consolas should differ from Segoe UI");
+        assert_ne!(h_segoe, h_georgia, "Georgia should differ from Segoe UI");
+        assert_ne!(h_default, h_gandom, "Persian override should change the default rendering");
+        assert_eq!(h_default, h_back, "disabling overrides should restore the default rendering");
     }
 }

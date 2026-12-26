@@ -1249,6 +1249,7 @@ impl SumatRustApp {
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _window, cx| {
                             this.settings.persian_font = font;
+                            this.settings.override_persian_font = true;
                             this.font_dropdown = None;
                             this.apply_font_settings(cx);
                             cx.stop_propagation();
@@ -1291,6 +1292,7 @@ impl SumatRustApp {
                         MouseButton::Left,
                         cx.listener(move |this, _ev, _window, cx| {
                             this.settings.english_font = font;
+                            this.settings.override_english_font = true;
                             this.font_dropdown = None;
                             this.apply_font_settings(cx);
                             cx.stop_propagation();
