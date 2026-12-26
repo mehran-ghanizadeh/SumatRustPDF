@@ -2,3 +2,4 @@
 Cargo.lock
 *.log
 *.pdb
+.cargo/config.toml
