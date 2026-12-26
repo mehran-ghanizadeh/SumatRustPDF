@@ -177,6 +177,19 @@ impl SumatRustApp {
         cx.notify();
     }
 
+    /// True while any menu, dropdown, Command Palette, or modal is open.
+    /// Wheel scrolling and Ctrl+wheel zoom are blocked in that state.
+    pub(crate) fn has_open_overlay(&self) -> bool {
+        any_overlay_open(
+            self.hamburger_open,
+            self.zoom_menu_open,
+            self.palette_open,
+            self.settings_open,
+            self.about_open,
+            self.password_prompt.is_some(),
+        )
+    }
+
     pub(crate) fn viewport_dimensions(&self, window: &Window) -> (f64, f64) {
         let win = window.viewport_size();
         let sidebar_w = if self.sidebar_mode != SidebarMode::Hidden && self.active_tab().is_some() {
@@ -1448,5 +1461,41 @@ impl Render for SumatRustApp {
                 )
             })
             .children(overlays)
+    }
+}
+/// Pure overlay check used by SumatRustApp::has_open_overlay.
+pub(crate) fn any_overlay_open(
+    hamburger_open: bool,
+    zoom_menu_open: bool,
+    palette_open: bool,
+    settings_open: bool,
+    about_open: bool,
+    password_prompt_open: bool,
+) -> bool {
+    hamburger_open
+        || zoom_menu_open
+        || palette_open
+        || settings_open
+        || about_open
+        || password_prompt_open
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::any_overlay_open;
+
+    #[test]
+    fn no_overlay_does_not_block_wheel() {
+        assert!(!any_overlay_open(false, false, false, false, false, false));
+    }
+
+    #[test]
+    fn each_overlay_blocks_wheel() {
+        assert!(any_overlay_open(true, false, false, false, false, false), "hamburger");
+        assert!(any_overlay_open(false, true, false, false, false, false), "zoom menu");
+        assert!(any_overlay_open(false, false, true, false, false, false), "palette");
+        assert!(any_overlay_open(false, false, false, true, false, false), "settings");
+        assert!(any_overlay_open(false, false, false, false, true, false), "about");
+        assert!(any_overlay_open(false, false, false, false, false, true), "password");
     }
 }

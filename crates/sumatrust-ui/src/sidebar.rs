@@ -82,6 +82,11 @@ impl SumatRustApp {
                         .w_full()
                         .overflow_hidden()
                         .on_scroll(cx.listener(move |this, ev: &gpui::ScrollEvent, _window, cx| {
+                if this.has_open_overlay() {
+                    // A menu, dropdown, palette, or modal is open: ignore wheel and Ctrl+wheel.
+                    cx.stop_propagation();
+                    return;
+                }
                             let dy = match ev.delta {
                                 ScrollDelta::Pixels(p) => f32::from(p.y) as f64,
                                 ScrollDelta::Lines(l) => l.y as f64 * 36.0,
@@ -207,6 +212,11 @@ impl SumatRustApp {
                     .w_full()
                     .overflow_hidden()
                     .on_scroll(cx.listener(move |this, ev: &gpui::ScrollEvent, _window, cx| {
+                if this.has_open_overlay() {
+                    // A menu, dropdown, palette, or modal is open: ignore wheel and Ctrl+wheel.
+                    cx.stop_propagation();
+                    return;
+                }
                         let dy = match ev.delta {
                             ScrollDelta::Pixels(p) => f32::from(p.y) as f64,
                             ScrollDelta::Lines(l) => l.y as f64 * 48.0,
