@@ -1,3 +1,4 @@
+use crate::fonts::{EnglishFont, PersianFont};
 use crate::model::{AccentPreset, RenderMode, ViewState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -33,6 +34,14 @@ pub struct AppSettings {
     pub page_theme: RenderMode,
     #[serde(default)]
     pub app_theme: AppTheme,
+    #[serde(default)]
+    pub override_persian_font: bool,
+    #[serde(default)]
+    pub persian_font: PersianFont,
+    #[serde(default)]
+    pub override_english_font: bool,
+    #[serde(default)]
+    pub english_font: EnglishFont,
 }
 
 fn default_accent() -> String {
@@ -45,6 +54,10 @@ impl Default for AppSettings {
             accent_color: default_accent(),
             page_theme: RenderMode::Original,
             app_theme: AppTheme::Dark,
+            override_persian_font: false,
+            persian_font: PersianFont::Vazirmatn,
+            override_english_font: false,
+            english_font: EnglishFont::SegoeUI,
         }
     }
 }
@@ -176,6 +189,7 @@ mod tests {
             accent_color: "#E08E2B".to_string(),
             page_theme: RenderMode::Calculator,
             app_theme: AppTheme::Dark,
+            ..AppSettings::default()
         };
         store.save(&updated).unwrap();
         assert_eq!(store.load(), updated);
@@ -222,6 +236,7 @@ mod tests {
             accent_color: "#3574C7".to_string(),
             page_theme: RenderMode::Original,
             app_theme: AppTheme::Light,
+            ..AppSettings::default()
         };
         let json = serde_json::to_string(&light).unwrap();
         let back: AppSettings = serde_json::from_str(&json).unwrap();

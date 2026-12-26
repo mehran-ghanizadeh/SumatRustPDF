@@ -242,6 +242,9 @@ impl DocEngine for MuPdfEngine {
             .map_err(|_| EngineError::InvalidHandle)?;
         reply_rx.recv().map_err(|_| EngineError::InvalidHandle)?
     }
+    fn set_reflow_fonts(&self, settings: sumatrust_core::fonts::ReflowFontSettings) {
+        crate::reflow_fonts::set_reflow_fonts(settings);
+    }
 }
 
 fn worker_loop(
@@ -369,6 +372,7 @@ fn extension_of(path: &Path) -> String {
 }
 
 fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineError> {
+    crate::reflow_fonts::apply_user_css();
     if !path.exists() {
         return Err(EngineError::OpenFailed(format!("file not found: {}", path.display())));
     }
@@ -713,7 +717,7 @@ mod tests {
     #[test]
     fn opens_renders_and_searches_sample_pdf_if_present() {
         let sample = Path::new(
-            r"D:ProjectsyAISumatraloniaPDF	estsSumatraloniaPDF.TestsAssetssample.pdf",
+            r"tests/assets/sample.pdf",
         );
         if !sample.exists() {
             return;
@@ -741,7 +745,7 @@ mod tests {
     #[test]
     fn detects_encrypted_pdf_password() {
         let enc = Path::new(
-            r"D:ProjectsyAISumatraloniaPDF	estsSumatraloniaPDF.TestsAssetsencrypted.pdf",
+            r"tests/assets/encrypted.pdf",
         );
         if !enc.exists() {
             return;
@@ -1246,6 +1250,74 @@ mod tests {
         assert_eq!(dominant(1), 'r', "page2 second");
         assert_eq!(dominant(2), 'b', "page10 last");
         engine.close(handle);
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn dark_pixels(page: &RenderedPage) -> usize {
+        page.bgra
+            .chunks_exact(4)
+            .filter(|px| px[0] < 80 && px[1] < 80 && px[2] < 80)
+            .count()
+    }
+
+    fn render_first(engine: &MuPdfEngine, path: &Path) -> RenderedPage {
+        let (handle, meta) = engine.open(path, None).expect("open");
+        assert!(meta.page_count >= 1);
+        let page = engine
+            .render_page(
+                handle,
+                RenderRequest {
+                    page: 0,
+                    scale: 1.5,
+                    rotation: Rotation::Deg0,
+                    mode: RenderMode::Original,
+                    generation: 1,
+                },
+            )
+            .expect("render");
+        engine.close(handle);
+        page
+    }
+
+    #[test]
+    fn persian_html_renders_visible_glyphs() {
+        let html = "<!DOCTYPE html><html lang=\"fa\" dir=\"rtl\"><head><meta charset=\"utf-8\"><style>body{font-family:\"Vazirmatn\",\"IRANSans\",\"Segoe UI\",Tahoma,sans-serif;font-size:28px;color:#000;background:#fff}</style></head><body><p>سلام دنیا فارسی</p></body></html>";
+        let path = temp_file("persian-glyphs.html", html.as_bytes());
+        let engine = MuPdfEngine::new();
+        crate::reflow_fonts::set_reflow_fonts(sumatrust_core::fonts::ReflowFontSettings::default());
+        let page = render_first(&engine, &path);
+        let dark = dark_pixels(&page);
+        assert!(dark > 400, "Persian glyphs should paint dark pixels, got {dark}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn save_png(page: &RenderedPage, name: &str) {
+        let mut rgba = Vec::with_capacity(page.bgra.len());
+        for px in page.bgra.chunks_exact(4) {
+            rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+        }
+        if let Some(img) = image::RgbaImage::from_raw(page.width, page.height, rgba) {
+            let out = std::env::temp_dir().join(name);
+            let _ = img.save(&out);
+            
+        }
+    }
+
+    #[test]
+    fn both_font_overrides_render() {
+        let html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body{font-size:32px;background:#fff;color:#000}</style></head><body><p>Latin Sample WWW iii</p><p dir=\"rtl\">سلام دنیا فارسی</p></body></html>";
+        let path = temp_file("both-fonts.html", html.as_bytes());
+        let engine = MuPdfEngine::new();
+        crate::reflow_fonts::set_reflow_fonts(sumatrust_core::fonts::ReflowFontSettings {
+            override_persian_font: true,
+            persian_font: sumatrust_core::fonts::PersianFont::Sahel,
+            override_english_font: true,
+            english_font: sumatrust_core::fonts::EnglishFont::Consolas,
+        });
+        let page = render_first(&engine, &path);
+        save_png(&page, "sumatrust-both-fonts.png");
+        assert!(dark_pixels(&page) > 200);
+        crate::reflow_fonts::set_reflow_fonts(sumatrust_core::fonts::ReflowFontSettings::default());
         let _ = std::fs::remove_file(path);
     }
 }

@@ -74,6 +74,8 @@ pub struct SumatRustApp {
     pub(crate) hamburger_open: bool,
     pub(crate) zoom_menu_open: bool,
     pub(crate) settings_open: bool,
+    pub(crate) settings_category: crate::settings::SettingsCategory,
+    pub(crate) font_dropdown: Option<crate::settings::FontDropdown>,
     pub(crate) about_open: bool,
     pub(crate) palette_open: bool,
     pub(crate) palette: PaletteState,
@@ -128,6 +130,8 @@ impl SumatRustApp {
             hamburger_open: false,
             zoom_menu_open: false,
             settings_open: false,
+            settings_category: crate::settings::SettingsCategory::Appearance,
+            font_dropdown: None,
             about_open: false,
             palette_open: false,
             palette: PaletteState::default(),
@@ -143,6 +147,7 @@ impl SumatRustApp {
             assoc_status: None,
             printing: false,
         };
+        app.engine.set_reflow_fonts(app.reflow_font_settings());
         sumatrust_win::jump_list::rebuild(app.recent_files.clone());
 
         if let Some(path) = initial_file {
@@ -600,6 +605,66 @@ impl SumatRustApp {
             tab.sidebar_scroll_y = 0.0;
         }
         cx.notify();
+    }
+
+
+    pub(crate) fn reflow_font_settings(&self) -> sumatrust_core::fonts::ReflowFontSettings {
+        sumatrust_core::fonts::ReflowFontSettings {
+            override_persian_font: self.settings.override_persian_font,
+            persian_font: self.settings.persian_font,
+            override_english_font: self.settings.override_english_font,
+            english_font: self.settings.english_font,
+        }
+    }
+
+    pub(crate) fn apply_font_settings(&mut self, cx: &mut Context<Self>) {
+        let _ = self.settings_store.save(&self.settings);
+        self.engine.set_reflow_fonts(self.reflow_font_settings());
+        self.reload_reflowable_tabs(cx);
+        cx.notify();
+    }
+
+    fn reload_reflowable_tabs(&mut self, cx: &mut Context<Self>) {
+        let jobs: Vec<(usize, PathBuf, ViewState, f64)> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| (i, tab.path.clone(), tab.view_state.clone(), tab.scroll_x))
+            .collect();
+        for (idx, path, view, scroll_x) in jobs {
+            match self.engine.open(&path, None) {
+                Ok((handle, meta)) => {
+                    if !meta.is_reflowable {
+                        self.engine.close(handle);
+                        continue;
+                    }
+                    let tab = &mut self.tabs[idx];
+                    let old = tab.doc_handle;
+                    let evicted = tab.drain_all_images();
+                    self.pending_drop_images.extend(evicted);
+                    self.engine.close(old);
+                    let tab_id = tab.id;
+                    tab.doc_handle = handle;
+                    tab.page_count = meta.page_count;
+                    tab.page_sizes = meta.page_sizes;
+                    tab.view_state = view;
+                    if tab.page_count > 0 {
+                        tab.view_state.current_page = tab.view_state.current_page.min(tab.page_count - 1);
+                    }
+                    tab.scroll_x = scroll_x;
+                    tab.rendered_pages.clear();
+                    tab.rendering_pages.clear();
+                    tab.thumbnails.clear();
+                    tab.rendering_thumbnails.clear();
+                    tab.links_cache.clear();
+                    tab.outline_loaded = false;
+                    let generation = tab.bump_generation();
+                    self.engine.set_generation(handle, generation);
+                    self.load_outline_async(tab_id, handle, cx);
+                }
+                Err(_) => {}
+            }
+        }
     }
 
     pub(crate) fn set_accent_color(&mut self, hex: &str, cx: &mut Context<Self>) {
@@ -1323,6 +1388,11 @@ impl Render for SumatRustApp {
 
         div()
             .id("sumatrust-root")
+            .font({
+                let mut ui_font = gpui::font("Segoe UI");
+                ui_font.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec!["Vazirmatn".into()]));
+                ui_font
+            })
             .track_focus(&self.focus_handle)
             .relative()
             .flex()

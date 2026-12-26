@@ -19,7 +19,7 @@ pub struct LayoutResult {
     pub pages: Vec<PageRect>,
 }
 
-/// Pure page layout engine ported faithfully from SumatraloniaPDF.Core.
+/// Pure page layout engine used by the reader.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PageLayoutEngine;
 

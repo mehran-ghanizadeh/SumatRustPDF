@@ -4,3 +4,4 @@ pub mod color;
 pub mod layout;
 pub mod model;
 pub mod persistence;
+pub mod fonts;

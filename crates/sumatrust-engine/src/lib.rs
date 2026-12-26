@@ -1,6 +1,7 @@
 pub mod cache;
 pub mod formats;
 pub mod mupdf_engine;
+pub mod reflow_fonts;
 
 use std::path::Path;
 use sumatrust_core::model::{
@@ -43,7 +44,7 @@ pub enum EngineError {
 }
 
 /// Engine seam decoupling GPUI views from the underlying PDF/book renderer.
-/// Inspired by kitab's `DocEngine` and SumatraloniaPDF's `IDocumentBackend`.
+/// Inspired by kitab's `DocEngine`.
 pub trait DocEngine: Send + Sync + 'static {
     fn open(&self, path: &Path, password: Option<&str>) -> Result<(DocHandle, DocumentMeta), EngineError>;
     fn close(&self, handle: DocHandle);
@@ -55,6 +56,7 @@ pub trait DocEngine: Send + Sync + 'static {
     fn links(&self, handle: DocHandle, page: usize) -> Result<Vec<LinkInfo>, EngineError>;
     fn search_page(&self, handle: DocHandle, page: usize, query: &str) -> Result<Vec<SearchMatch>, EngineError>;
     fn image_regions(&self, handle: DocHandle, page: usize) -> Result<Vec<PageBox>, EngineError>;
+    fn set_reflow_fonts(&self, _settings: sumatrust_core::fonts::ReflowFontSettings) {}
 }
 
 pub use mupdf_engine::MuPdfEngine;
