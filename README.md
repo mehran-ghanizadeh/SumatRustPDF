@@ -1,6 +1,6 @@
 # SumatRustPDF
 
-**SumatRustPDF** is a fast, lightweight, single-executable document reader for Windows, written in Rust with [GPUI](https://www.gpui.rs/) and a statically linked [MuPDF](https://mupdf.com/). It is inspired by [SumatraPDF](https://www.sumatrapdfreader.org/).
+**SumatRustPDF** is a fast, lightweight, single-executable document reader for Windows, written in Rust with [GPUI](https://www.gpui.rs/) and a statically linked [MuPDF](https://mupdf.com/). It is inspired by [SumatraPDF](https://github.com/sumatrapdfreader/sumatrapdf).
 
 ## Supported formats
 
