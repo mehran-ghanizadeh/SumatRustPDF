@@ -67,6 +67,10 @@ pub struct SumatRustApp {
     pub(crate) sidebar_mode: SidebarMode,
     pub(crate) sidebar_width: f32,
     pub(crate) resizing_sidebar: bool,
+    /// Active drag of the viewport scrollbar thumb, if any.
+    pub(crate) scrollbar_drag: Option<crate::viewport::ScrollbarDrag>,
+    /// Window Y of the top edge of the reading desk, recorded during prepaint.
+    pub(crate) viewport_origin_y: std::rc::Rc<std::cell::Cell<f32>>,
     pub(crate) hamburger_open: bool,
     pub(crate) zoom_menu_open: bool,
     pub(crate) settings_open: bool,
@@ -119,6 +123,8 @@ impl SumatRustApp {
             sidebar_mode: SidebarMode::Hidden,
             sidebar_width: 240.0,
             resizing_sidebar: false,
+            scrollbar_drag: None,
+            viewport_origin_y: std::rc::Rc::new(std::cell::Cell::new(0.0)),
             hamburger_open: false,
             zoom_menu_open: false,
             settings_open: false,
@@ -152,6 +158,23 @@ impl SumatRustApp {
 
     pub(crate) fn active_tab_mut(&mut self) -> Option<&mut DocumentTab> {
         self.active_tab.and_then(|idx| self.tabs.get_mut(idx))
+    }
+
+    /// Sets the active tab's vertical scroll offset, clamped, and syncs the current page.
+    pub(crate) fn set_viewport_scroll_y(
+        &mut self,
+        scroll_y: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (vw, vh) = self.viewport_dimensions(window);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.view_state.scroll_offset = scroll_y;
+            let layout = tab.compute_layout(vw, vh);
+            tab.clamp_scroll(&layout, vw, vh);
+            tab.sync_current_page_from_scroll(&layout, vh);
+        }
+        cx.notify();
     }
 
     pub(crate) fn viewport_dimensions(&self, window: &Window) -> (f64, f64) {
@@ -1339,11 +1362,28 @@ impl Render for SumatRustApp {
                 cx.notify();
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
-            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _window, cx| {
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| {
                 if this.resizing_sidebar {
                     let x = f32::from(ev.position.x);
                     this.sidebar_width = x.clamp(160.0, 480.0);
                     cx.notify();
+                }
+                if let Some(drag) = this.scrollbar_drag {
+                    if ev.pressed_button != Some(MouseButton::Left) {
+                        // Button was released outside the window.
+                        this.scrollbar_drag = None;
+                        cx.notify();
+                    } else {
+                        let delta_y = (f32::from(ev.position.y) - drag.start_mouse_y) as f64;
+                        let new_scroll_y = crate::viewport::scroll_y_from_thumb_drag(
+                            drag.start_scroll_y,
+                            delta_y,
+                            drag.track_height,
+                            drag.thumb_height,
+                            drag.max_scroll,
+                        );
+                        this.set_viewport_scroll_y(new_scroll_y, window, cx);
+                    }
                 }
             }))
             .on_mouse_up(
@@ -1351,6 +1391,10 @@ impl Render for SumatRustApp {
                 cx.listener(|this, _ev, _window, cx| {
                     if this.resizing_sidebar {
                         this.resizing_sidebar = false;
+                        cx.notify();
+                    }
+                    if this.scrollbar_drag.is_some() {
+                        this.scrollbar_drag = None;
                         cx.notify();
                     }
                 }),

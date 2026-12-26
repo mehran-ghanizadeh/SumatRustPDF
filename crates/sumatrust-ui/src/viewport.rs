@@ -1,7 +1,7 @@
 use crate::app::SumatRustApp;
 use crate::tabs::PageRenderKey;
 use gpui::{
-    div, img, prelude::*, px, rgb, AnyElement, Context, FontWeight, ImageSource, MouseButton,
+    canvas, div, img, prelude::*, px, rgb, AnyElement, Context, FontWeight, ImageSource, MouseButton,
     ObjectFit, ScrollDelta, SharedString, Window,
 };
 use std::path::Path;
@@ -51,6 +51,96 @@ pub fn open_external_uri(uri: &str) {
     {
         let _ = std::process::Command::new("xdg-open").arg(trimmed).spawn();
     }
+}
+
+
+/// Vertical inset between the viewport edge and the scrollbar track.
+pub const SCROLLBAR_TRACK_INSET: f64 = 8.0;
+
+/// Thumb geometry of the viewport's vertical scrollbar, in pixels relative to the track top.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollbarGeometry {
+    pub track_height: f64,
+    pub thumb_height: f64,
+    /// Distance from the track top to the thumb top.
+    pub thumb_top: f64,
+    pub max_scroll: f64,
+}
+
+impl ScrollbarGeometry {
+    /// Pixels the thumb can travel along the track.
+    pub fn travel(&self) -> f64 {
+        (self.track_height - self.thumb_height).max(0.0)
+    }
+}
+
+/// Computes the scrollbar thumb for a viewport, or None when the content fits (nothing to scroll).
+pub fn scrollbar_geometry(
+    viewport_height: f64,
+    surface_height: f64,
+    scroll_y: f64,
+) -> Option<ScrollbarGeometry> {
+    if !(surface_height > viewport_height + 2.0) {
+        return None;
+    }
+    let track_height = (viewport_height - SCROLLBAR_TRACK_INSET * 2.0).max(40.0);
+    let thumb_height = ((viewport_height / surface_height) * track_height).clamp(28.0, track_height);
+    let max_scroll = (surface_height - viewport_height).max(0.0);
+    let ratio = if max_scroll > 0.0 {
+        (scroll_y / max_scroll).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let thumb_top = ratio * (track_height - thumb_height).max(0.0);
+    Some(ScrollbarGeometry {
+        track_height,
+        thumb_height,
+        thumb_top,
+        max_scroll,
+    })
+}
+
+/// Scroll offset after dragging the thumb by delta_y pixels from where the drag started.
+pub fn scroll_y_from_thumb_drag(
+    start_scroll_y: f64,
+    delta_y: f64,
+    track_height: f64,
+    thumb_height: f64,
+    max_scroll: f64,
+) -> f64 {
+    if max_scroll <= 0.0 {
+        return 0.0;
+    }
+    let travel = track_height - thumb_height;
+    if travel <= 0.0 {
+        return start_scroll_y.clamp(0.0, max_scroll);
+    }
+    (start_scroll_y + (delta_y / travel) * max_scroll).clamp(0.0, max_scroll)
+}
+
+/// Scroll offset that centers the thumb on a track click click_in_track pixels below the track top.
+pub fn scroll_y_from_track_click(
+    click_in_track: f64,
+    track_height: f64,
+    thumb_height: f64,
+    max_scroll: f64,
+) -> f64 {
+    if max_scroll <= 0.0 {
+        return 0.0;
+    }
+    let travel = (track_height - thumb_height).max(1.0);
+    let thumb_top = (click_in_track - thumb_height / 2.0).clamp(0.0, travel);
+    ((thumb_top / travel) * max_scroll).clamp(0.0, max_scroll)
+}
+
+/// In-progress mouse drag of the viewport scrollbar thumb.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollbarDrag {
+    pub start_mouse_y: f32,
+    pub start_scroll_y: f64,
+    pub track_height: f64,
+    pub thumb_height: f64,
+    pub max_scroll: f64,
 }
 
 impl SumatRustApp {
@@ -260,22 +350,97 @@ impl SumatRustApp {
             }
         }
 
-        // Minimal vertical scrollbar indicator when surface overflows viewport
-        if layout.surface_height > vh + 2.0 {
-            let track_h = (vh - 16.0).max(40.0);
-            let thumb_h = ((vh / layout.surface_height) * track_h).clamp(28.0, track_h);
-            let ratio = (scroll_y / (layout.surface_height - vh).max(1.0)).clamp(0.0, 1.0);
-            let thumb_top = 8.0 + ratio * (track_h - thumb_h);
+        // Record the desk's window position so scrollbar clicks can be mapped to track coordinates.
+        let origin_cell = self.viewport_origin_y.clone();
+        desk = desk.child(
+            canvas(
+                move |bounds, _window, _cx| {
+                    origin_cell.set(f32::from(bounds.origin.y));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
+
+        // Draggable vertical scrollbar when the surface overflows the viewport.
+        if let Some(geom) = scrollbar_geometry(vh, layout.surface_height, scroll_y) {
+            let dragging = self.scrollbar_drag.is_some();
+            let origin_cell = self.viewport_origin_y.clone();
+            let thumb_top = SCROLLBAR_TRACK_INSET + geom.thumb_top;
+            let normal_bg = t.muted_fg.opacity(0.45);
+            let hover_bg = t.muted_fg.opacity(0.68);
+            let active_bg = t.accent.opacity(0.9);
+
+            let thumb = div()
+                .absolute()
+                .top(px(thumb_top as f32))
+                .left(px(3.5))
+                .w(px(7.0))
+                .h(px(geom.thumb_height as f32))
+                .rounded(px(3.5))
+                .bg(if dragging { active_bg } else { normal_bg })
+                .when(!dragging, |el| {
+                    el.group_hover("viewport-scrollbar", move |s| s.bg(hover_bg))
+                });
 
             desk = desk.child(
                 div()
+                    .id("viewport-scrollbar")
+                    .group("viewport-scrollbar")
                     .absolute()
-                    .right(px(4.0))
-                    .top(px(thumb_top as f32))
-                    .w(px(6.0))
-                    .h(px(thumb_h as f32))
-                    .rounded(px(3.0))
-                    .bg(t.muted_fg.opacity(0.45)),
+                    .right_0()
+                    .top_0()
+                    .h_full()
+                    .w(px(14.0))
+                    .cursor_default()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let mouse_y = f32::from(ev.position.y);
+                            let (vw, vh) = this.viewport_dimensions(window);
+                            let Some(tab) = this.active_tab() else {
+                                return;
+                            };
+                            let layout = tab.compute_layout(vw, vh);
+                            let scroll_y = tab.view_state.scroll_offset;
+                            let Some(geom) =
+                                scrollbar_geometry(vh, layout.surface_height, scroll_y)
+                            else {
+                                return;
+                            };
+                            let track_top =
+                                origin_cell.get() as f64 + SCROLLBAR_TRACK_INSET;
+                            let local_y = mouse_y as f64 - track_top;
+                            let on_thumb = local_y >= geom.thumb_top
+                                && local_y <= geom.thumb_top + geom.thumb_height;
+                            let start_scroll_y = if on_thumb {
+                                scroll_y
+                            } else {
+                                // Track click: jump so the thumb centers on the click, then drag on.
+                                let target = scroll_y_from_track_click(
+                                    local_y,
+                                    geom.track_height,
+                                    geom.thumb_height,
+                                    geom.max_scroll,
+                                );
+                                this.set_viewport_scroll_y(target, window, cx);
+                                target
+                            };
+                            this.scrollbar_drag = Some(ScrollbarDrag {
+                                start_mouse_y: mouse_y,
+                                start_scroll_y,
+                                track_height: geom.track_height,
+                                thumb_height: geom.thumb_height,
+                                max_scroll: geom.max_scroll,
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .child(thumb),
             );
         }
 
@@ -471,5 +636,74 @@ mod tests {
 
         let (x, y, w, h) = transform_page_box(b, size, Rotation::Deg270, 1.0);
         assert_eq!((x, y, w, h), (20.0, 70.0, 30.0, 20.0));
+    }
+
+    fn approx(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn scrollbar_hidden_when_content_fits() {
+        assert!(scrollbar_geometry(800.0, 800.0, 0.0).is_none());
+        assert!(scrollbar_geometry(800.0, 801.5, 0.0).is_none());
+        assert!(scrollbar_geometry(800.0, 0.0, 0.0).is_none());
+        assert!(scrollbar_geometry(800.0, 5000.0, 0.0).is_some());
+    }
+
+    #[test]
+    fn scrollbar_thumb_tracks_top_middle_and_bottom() {
+        let top = scrollbar_geometry(800.0, 4000.0, 0.0).unwrap();
+        assert!(approx(top.track_height, 784.0));
+        assert!(approx(top.thumb_height, 784.0 * 0.2));
+        assert!(approx(top.thumb_top, 0.0));
+        assert!(approx(top.max_scroll, 3200.0));
+
+        let mid = scrollbar_geometry(800.0, 4000.0, 1600.0).unwrap();
+        assert!(approx(mid.thumb_top, mid.travel() / 2.0));
+
+        let bottom = scrollbar_geometry(800.0, 4000.0, 3200.0).unwrap();
+        assert!(approx(bottom.thumb_top + bottom.thumb_height, bottom.track_height));
+
+        // Out-of-range offsets are clamped to the track ends.
+        let over = scrollbar_geometry(800.0, 4000.0, 99999.0).unwrap();
+        assert!(approx(over.thumb_top, over.travel()));
+        let under = scrollbar_geometry(800.0, 4000.0, -50.0).unwrap();
+        assert!(approx(under.thumb_top, 0.0));
+    }
+
+    #[test]
+    fn scrollbar_thumb_has_minimum_size_on_long_documents() {
+        let g = scrollbar_geometry(800.0, 1_000_000.0, 0.0).unwrap();
+        assert!(approx(g.thumb_height, 28.0));
+        // Tiny viewport: track never collapses below 40px and thumb never exceeds the track.
+        let tiny = scrollbar_geometry(30.0, 100.0, 0.0).unwrap();
+        assert!(approx(tiny.track_height, 40.0));
+        assert!(tiny.thumb_height <= tiny.track_height);
+    }
+
+    #[test]
+    fn thumb_drag_maps_pixels_to_scroll_and_clamps() {
+        // travel = 600, max_scroll = 3000 -> 5 scroll px per track px.
+        assert!(approx(scroll_y_from_thumb_drag(0.0, 0.0, 800.0, 200.0, 3000.0), 0.0));
+        assert!(approx(scroll_y_from_thumb_drag(0.0, 300.0, 800.0, 200.0, 3000.0), 1500.0));
+        assert!(approx(scroll_y_from_thumb_drag(0.0, 600.0, 800.0, 200.0, 3000.0), 3000.0));
+        assert!(approx(scroll_y_from_thumb_drag(1500.0, -300.0, 800.0, 200.0, 3000.0), 0.0));
+        assert!(approx(scroll_y_from_thumb_drag(1500.0, 5000.0, 800.0, 200.0, 3000.0), 3000.0));
+        assert!(approx(scroll_y_from_thumb_drag(1500.0, -5000.0, 800.0, 200.0, 3000.0), 0.0));
+        // Thumb fills the track: no travel, offset unchanged.
+        assert!(approx(scroll_y_from_thumb_drag(10.0, 50.0, 800.0, 800.0, 3000.0), 10.0));
+        assert!(approx(scroll_y_from_thumb_drag(10.0, 50.0, 800.0, 200.0, 0.0), 0.0));
+    }
+
+    #[test]
+    fn track_click_centers_thumb_on_click() {
+        // travel = 600, thumb 200 -> center offset 100.
+        assert!(approx(scroll_y_from_track_click(100.0, 800.0, 200.0, 3000.0), 0.0));
+        assert!(approx(scroll_y_from_track_click(400.0, 800.0, 200.0, 3000.0), 1500.0));
+        assert!(approx(scroll_y_from_track_click(700.0, 800.0, 200.0, 3000.0), 3000.0));
+        // Clicks in the end caps clamp.
+        assert!(approx(scroll_y_from_track_click(-20.0, 800.0, 200.0, 3000.0), 0.0));
+        assert!(approx(scroll_y_from_track_click(900.0, 800.0, 200.0, 3000.0), 3000.0));
+        assert!(approx(scroll_y_from_track_click(400.0, 800.0, 200.0, 0.0), 0.0));
     }
 }
