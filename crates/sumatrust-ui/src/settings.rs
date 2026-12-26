@@ -801,7 +801,7 @@ impl SumatRustApp {
                 div()
                     .text_xs()
                     .text_color(t.chrome_fg)
-                    .child("Fast, calm multi-format document reader supporting PDF, EPUB, XPS, OXPS, CBZ, FB2, HTML, MHTML, CHM, and TXT."),
+                    .child("Fast, calm multi-format document reader supporting PDF, EPUB, XPS, OXPS, CBZ, FB2, HTML, MHTML, CHM, TXT, MOBI, PRC, AZW, and CBR."),
             )
             .child(
                 div()

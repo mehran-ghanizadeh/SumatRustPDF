@@ -1367,7 +1367,7 @@ impl Render for SumatRustApp {
                     .collect();
                 if supported.is_empty() {
                     this.toast_message =
-                        Some("Drop a supported document (PDF, EPUB, XPS, HTML, MHTML, CHM, TXT, …) to open it.".to_string());
+                        Some("Drop a supported document (PDF, EPUB, XPS, HTML, MHTML, CHM, TXT, MOBI, CBR, …) to open it.".to_string());
                 }
                 for p in supported {
                     this.open_path(&p, None, window, cx);

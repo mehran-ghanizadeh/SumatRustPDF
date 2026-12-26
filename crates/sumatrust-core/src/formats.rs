@@ -2,15 +2,15 @@
 //! Reused by the file picker, drag-and-drop, HKCU file associations, jump list, and engine dispatch.
 
 /// All supported extensions, lowercase, without a leading dot.
-pub const SUPPORTED_EXTENSIONS: [&str; 14] = [
+pub const SUPPORTED_EXTENSIONS: [&str; 18] = [
     "pdf", "epub", "xps", "oxps", "cbz", "fb2", "html", "htm", "xhtml", "mhtm", "mhtml", "mht",
-    "chm", "txt",
+    "chm", "txt", "mobi", "prc", "azw", "cbr",
 ];
 
 /// Logical groups used by the file picker.
 pub const FORMAT_GROUPS: [(&str, &[&str]); 5] = [
     ("PDF Documents", &["pdf"]),
-    ("E-books and XPS", &["epub", "fb2", "cbz", "xps", "oxps"]),
+    ("E-books and XPS", &["epub", "fb2", "cbz", "cbr", "mobi", "prc", "azw", "xps", "oxps"]),
     (
         "Web Pages (HTML / MHTML)",
         &["html", "htm", "xhtml", "mhtml", "mhtm", "mht"],
@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn registry_contains_all_fourteen_extensions() {
-        assert_eq!(SUPPORTED_EXTENSIONS.len(), 14);
+        assert_eq!(SUPPORTED_EXTENSIONS.len(), 18);
         for e in [
             "pdf", "epub", "xps", "oxps", "cbz", "fb2", "html", "htm", "xhtml", "mhtm", "mhtml",
             "mht", "chm", "txt",

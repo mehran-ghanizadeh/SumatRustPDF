@@ -7,13 +7,15 @@
 | Group | Extensions |
 | --- | --- |
 | PDF | `.pdf` |
-| E-books and XPS | `.epub`, `.fb2`, `.cbz`, `.xps`, `.oxps` |
+| E-books and XPS | `.epub`, `.fb2`, `.cbz`, `.cbr`, `.mobi`, `.prc`, `.azw`, `.xps`, `.oxps` |
 | Web pages | `.html`, `.htm`, `.xhtml`, `.mhtml`, `.mhtm`, `.mht` |
 | Compiled HTML Help | `.chm` |
 | Plain text | `.txt` |
 
 ## Features
 
+- **MOBI e-books** (`.mobi`, `.prc`, `.azw`) with embedded images and a table of contents built from headings. DRM-protected files show a clear error.
+- **CBR comics** (`.cbr`, RAR archives) with pages in natural order (`page2` before `page10`).
 - **Single standalone `.exe`** (about 22 MB) with no third-party DLLs. No administrator rights are required.
 - **Dark and Light app themes**, plus **14 accent colors** that adapt to the active theme (lighter on Dark, darker on Light).
 - **5 page color modes**: Original, Light, Dark (keeps image colors), Sepia, and Calculator.
@@ -87,7 +89,7 @@ SumatRustPDF.exe [options] [file ...]
 | Crate | Purpose |
 | --- | --- |
 | `sumatrust-core` | Shared models, layout and zoom math, color modes, settings and session persistence, command-line parsing, supported formats |
-| `sumatrust-engine` | MuPDF document engine: opening, rendering, text search, links, outline, and converters for HTML, MHTML, CHM, and TXT |
+| `sumatrust-engine` | MuPDF document engine: opening, rendering, text search, links, outline, and converters for HTML, MHTML, CHM, TXT, MOBI, and CBR |
 | `sumatrust-win` | Windows integration: single instance, per-user file associations, Jump List, printing, app identity |
 | `sumatrust-ui` | GPUI user interface: titlebar and tabs, toolbar, sidebar, viewport and scrollbar, find bar, Command Palette, settings, themes |
 | `sumatrust-app` | Application entry point and embedded Windows resources |
