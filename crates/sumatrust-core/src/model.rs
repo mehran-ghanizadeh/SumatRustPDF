@@ -148,7 +148,7 @@ pub struct AccentPreset {
 impl AccentPreset {
     pub const DEFAULT_HEX: &'static str = "#3574C7";
 
-    pub const PRESETS: [AccentPreset; 8] = [
+    pub const PRESETS: [AccentPreset; 14] = [
         AccentPreset { name: "Blue", hex: "#3574C7" },
         AccentPreset { name: "Green", hex: "#2E9E5B" },
         AccentPreset { name: "Red", hex: "#C0504D" },
@@ -157,6 +157,12 @@ impl AccentPreset {
         AccentPreset { name: "Teal", hex: "#0E9C9C" },
         AccentPreset { name: "Pink", hex: "#D6457E" },
         AccentPreset { name: "Slate", hex: "#5A6675" },
+        AccentPreset { name: "Rust", hex: "#B5542B" },
+        AccentPreset { name: "Sky", hex: "#1F86C9" },
+        AccentPreset { name: "Indigo", hex: "#4B4FC4" },
+        AccentPreset { name: "Emerald", hex: "#1E8F6E" },
+        AccentPreset { name: "Crimson", hex: "#A8233F" },
+        AccentPreset { name: "Magenta", hex: "#B03AA8" },
     ];
 }
 
@@ -270,4 +276,32 @@ pub struct RenderedPage {
     pub bgra: Vec<u8>,
     /// Image bounding boxes in unrotated page-point coordinates.
     pub image_boxes: Vec<PageBox>,
+}
+
+#[cfg(test)]
+mod accent_preset_tests {
+    use super::*;
+
+    #[test]
+    fn has_fourteen_unique_parseable_accent_presets() {
+        assert_eq!(AccentPreset::PRESETS.len(), 14);
+        for (i, a) in AccentPreset::PRESETS.iter().enumerate() {
+            assert!(Rgb::from_hex(a.hex).is_some(), "{} does not parse", a.hex);
+            for b in &AccentPreset::PRESETS[i + 1..] {
+                assert_ne!(a.name, b.name, "duplicate name {}", a.name);
+                assert!(
+                    !a.hex.eq_ignore_ascii_case(b.hex),
+                    "duplicate hex {}",
+                    a.hex
+                );
+            }
+        }
+        // The original eight presets keep their canonical hex values.
+        let original = [
+            "#3574C7", "#2E9E5B", "#C0504D", "#8E5BD0", "#E08E2B", "#0E9C9C", "#D6457E", "#5A6675",
+        ];
+        for (preset, hex) in AccentPreset::PRESETS.iter().zip(original) {
+            assert_eq!(preset.hex, hex);
+        }
+    }
 }

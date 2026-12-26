@@ -39,6 +39,23 @@ impl Theme {
         }
     }
 
+    /// Adapts a canonical accent color to the active app theme: lighter on Dark, darker on Light.
+    /// Hue and saturation are preserved; only HSL lightness shifts.
+    pub fn adapt_accent_for_theme(base: Hsla, app_theme: AppTheme) -> Hsla {
+        let mut c = base;
+        c.l = match app_theme {
+            AppTheme::Dark => (c.l + 0.07).min(1.0),
+            AppTheme::Light => (c.l - 0.08).max(0.0),
+        };
+        c
+    }
+
+    /// The accent color as it is rendered for the given app theme.
+    pub fn accent_for_theme(hex: &str, app_theme: AppTheme) -> Hsla {
+        let base: Hsla = rgb(Self::accent_rgb(hex).to_u32()).into();
+        Self::adapt_accent_for_theme(base, app_theme)
+    }
+
     fn accent_rgb(hex: &str) -> Rgb {
         Rgb::from_hex(hex)
             .or_else(|| Rgb::from_hex(AccentPreset::DEFAULT_HEX))
@@ -46,7 +63,6 @@ impl Theme {
     }
 
     fn light(hex: &str) -> Self {
-        let accent_rgb = Self::accent_rgb(hex);
         Self {
             title_bg: rgb(0xE8E9EE).into(),
             window_bg: rgb(0xF3F4F6).into(),
@@ -65,16 +81,20 @@ impl Theme {
             highlight_bg: rgba(0xF5D04266).into(),
             highlight_active_bg: rgba(0xFF9422AA).into(),
             backdrop: rgba(0x00000055).into(),
-            accent: rgb(accent_rgb.to_u32()).into(),
+            accent: Self::accent_for_theme(hex, AppTheme::Light),
             accent_fg: rgb(0xFFFFFF).into(),
         }
     }
 
     fn dark(hex: &str) -> Self {
-        let accent_rgb = Rgb::from_hex(hex)
-            .or_else(|| Rgb::from_hex(AccentPreset::DEFAULT_HEX))
-            .unwrap_or(Rgb::new(0x35, 0x74, 0xC7));
-        let fg_rgb = accent_rgb.contrast_fg();
+        let accent = Self::accent_for_theme(hex, AppTheme::Dark);
+        let accent_rgba = gpui::Rgba::from(accent);
+        let fg_rgb = Rgb::new(
+            (accent_rgba.r * 255.0).round() as u8,
+            (accent_rgba.g * 255.0).round() as u8,
+            (accent_rgba.b * 255.0).round() as u8,
+        )
+        .contrast_fg();
 
         Self {
             title_bg: rgb(0x202022).into(),
@@ -94,7 +114,7 @@ impl Theme {
             highlight_bg: rgba(0xF5D04266).into(),
             highlight_active_bg: rgba(0xFF9422AA).into(),
             backdrop: rgba(0x00000088).into(),
-            accent: rgb(accent_rgb.to_u32()).into(),
+            accent,
             accent_fg: rgb(fg_rgb.to_u32()).into(),
         }
     }
@@ -103,5 +123,36 @@ impl Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self::from_accent_hex(AccentPreset::DEFAULT_HEX)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn light_theme_accent_is_darker_than_dark_theme_accent_for_every_preset() {
+        assert_eq!(AccentPreset::PRESETS.len(), 14);
+        for preset in AccentPreset::PRESETS.iter() {
+            let dark = Theme::build(AppTheme::Dark, preset.hex).accent;
+            let light = Theme::build(AppTheme::Light, preset.hex).accent;
+            assert!(
+                light.l < dark.l,
+                "{}: light l {} should be below dark l {}",
+                preset.name,
+                light.l,
+                dark.l
+            );
+            assert!((dark.h - light.h).abs() < 1e-4, "{} hue changed", preset.name);
+        }
+    }
+
+    #[test]
+    fn adapted_accent_keeps_canonical_hex_independent_of_theme() {
+        let base: Hsla = rgb(0x3574C7).into();
+        let dark = Theme::adapt_accent_for_theme(base, AppTheme::Dark);
+        let light = Theme::adapt_accent_for_theme(base, AppTheme::Light);
+        assert!((dark.l - (base.l + 0.07)).abs() < 1e-5);
+        assert!((light.l - (base.l - 0.08)).abs() < 1e-5);
     }
 }
