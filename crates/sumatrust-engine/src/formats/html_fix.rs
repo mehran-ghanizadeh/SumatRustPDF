@@ -53,9 +53,17 @@ fn preprocess_html_extra(html: &str, extra_css: &str, append_extra: bool) -> Opt
         }
     }
 
+    let gradients = rewrite_gradients_in_html(&out);
+    if gradients != out {
+        out = gradients;
+        changed = true;
+    }
+
     let mut fixed = fix_inline_block(&out, extra_css);
     if append_extra {
-        let overrides = inline_block_overrides(extra_css);
+        let extra_resolved = resolve_css_variables_with(extra_css, &out);
+        let mut overrides = inline_block_overrides(extra_css);
+        overrides.push_str(&gradient_overrides(&extra_resolved));
         if !overrides.is_empty() {
             // Linked stylesheets are not modified on disk; override only their inline-block rules.
             let block = format!("<style data-sumatrust=\"linked\">\n{overrides}</style>");
@@ -1395,6 +1403,438 @@ fn is_css_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
 }
 
+// ---------------------------------------------------------------------------
+// CSS gradient fallback
+// ---------------------------------------------------------------------------
+
+/// MuPDF's HTML engine ignores CSS gradients, so "background: linear-gradient(...)"
+/// leaves the element transparent while its (often white) text color still applies.
+/// This pass replaces gradient backgrounds with the first color stop as a solid color.
+
+const CSS_NAMED_COLORS: &str = "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato transparent turquoise violet wheat white whitesmoke yellow yellowgreen currentcolor";
+
+const GRADIENT_FUNCTIONS: [&str; 4] = [
+    "repeating-linear-gradient",
+    "repeating-radial-gradient",
+    "linear-gradient",
+    "radial-gradient",
+];
+
+/// Index of the ")" matching the "(" at "open", or None.
+fn matching_paren(s: &str, open: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut depth = 0i32;
+    let mut quote = 0u8;
+    let mut i = open;
+    while i < b.len() {
+        let c = b[i];
+        if quote != 0 {
+            if c == quote {
+                quote = 0;
+            }
+        } else if c == b'"' || c == b'\'' {
+            quote = c;
+        } else if c == b'(' {
+            depth += 1;
+        } else if c == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Splits on commas that are not inside parentheses or quotes.
+fn split_top_level_commas(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let b = s.as_bytes();
+    let mut depth = 0i32;
+    let mut quote = 0u8;
+    let mut start = 0;
+    for i in 0..b.len() {
+        let c = b[i];
+        if quote != 0 {
+            if c == quote {
+                quote = 0;
+            }
+        } else if c == b'"' || c == b'\'' {
+            quote = c;
+        } else if c == b'(' {
+            depth += 1;
+        } else if c == b')' {
+            depth -= 1;
+        } else if c == b',' && depth == 0 {
+            parts.push(&s[start..i]);
+            start = i + 1;
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
+/// Splits on ASCII whitespace that is not inside parentheses.
+fn split_top_level_ws(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let b = s.as_bytes();
+    let mut depth = 0i32;
+    let mut start: Option<usize> = None;
+    for i in 0..b.len() {
+        let c = b[i];
+        if c == b'(' {
+            depth += 1;
+        } else if c == b')' {
+            depth -= 1;
+        }
+        if c.is_ascii_whitespace() && depth == 0 {
+            if let Some(st) = start.take() {
+                parts.push(&s[st..i]);
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(st) = start {
+        parts.push(&s[st..]);
+    }
+    parts
+}
+
+fn is_number(s: &str) -> bool {
+    let s = s.strip_prefix(['+', '-']).unwrap_or(s);
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.') && s.chars().any(|c| c.is_ascii_digit())
+}
+
+/// A bare number or a number with a CSS unit/percentage (angle, length, position).
+fn is_numeric_token(tok: &str) -> bool {
+    let t = tok.to_ascii_lowercase();
+    let end = t
+        .char_indices()
+        .find(|(_, c)| !(c.is_ascii_digit() || *c == '.' || *c == '+' || *c == '-'))
+        .map(|(i, _)| i)
+        .unwrap_or(t.len());
+    if end == 0 || !is_number(&t[..end]) {
+        return false;
+    }
+    matches!(
+        &t[end..],
+        "" | "%" | "deg" | "grad" | "rad" | "turn" | "px" | "em" | "rem" | "ex" | "ch" | "vw" | "vh"
+            | "vmin" | "vmax" | "cm" | "mm" | "in" | "pt" | "pc" | "q"
+    )
+}
+
+fn is_named_color(tok: &str) -> bool {
+    let t = tok.to_ascii_lowercase();
+    CSS_NAMED_COLORS.split(' ').any(|c| c == t)
+}
+
+/// If "tok" starts with a color, returns that color without any trailing stop position.
+fn color_token(tok: &str) -> Option<String> {
+    let t = tok.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Some(hex) = t.strip_prefix('#') {
+        let n = hex.chars().take_while(|c| c.is_ascii_hexdigit()).count();
+        if matches!(n, 3 | 4 | 6 | 8) {
+            return Some(format!("#{}", &hex[..n]));
+        }
+        return None;
+    }
+    let lower = t.to_ascii_lowercase();
+    if let Some(open) = lower.find('(') {
+        let name = lower[..open].trim();
+        let is_color_fn = matches!(
+            name,
+            "rgb" | "rgba" | "hsl" | "hsla" | "hwb" | "lab" | "lch" | "oklab" | "oklch" | "color" | "color-mix"
+        );
+        if is_color_fn && lower[..open].trim_end() == name {
+            let close = matching_paren(t, open)?;
+            return Some(t[..=close].to_string());
+        }
+        return None;
+    }
+    if is_named_color(t) {
+        return Some(t.to_string());
+    }
+    None
+}
+
+/// True when a gradient argument is a direction/angle/shape/size prelude rather than a color stop.
+fn is_gradient_prelude(arg: &str) -> bool {
+    let a = arg.trim().to_ascii_lowercase();
+    if a.starts_with("to ") || a == "to" {
+        return true;
+    }
+    let words = split_top_level_ws(&a);
+    if words.iter().any(|w| {
+        matches!(
+            *w,
+            "circle" | "ellipse" | "at" | "closest-side" | "closest-corner" | "farthest-side" | "farthest-corner"
+        )
+    }) {
+        return true;
+    }
+    // Angle or size list such as "135deg", "0.5turn", "50% 50%".
+    let first = words.first().copied().unwrap_or("");
+    if !words.is_empty()
+        && words.iter().all(|w| is_numeric_token(w))
+        && color_token(first).is_none()
+    {
+        return true;
+    }
+    false
+}
+
+/// First color stop of a gradient argument list.
+fn first_gradient_color(args: &str) -> Option<String> {
+    for arg in split_top_level_commas(args) {
+        let arg = arg.trim();
+        if arg.is_empty() || is_gradient_prelude(arg) {
+            continue;
+        }
+        // Interpolation hints ("in oklab", "in hsl longer hue") are not colors.
+        if arg.to_ascii_lowercase().starts_with("in ") {
+            continue;
+        }
+        let tokens = split_top_level_ws(arg);
+        if let Some(first) = tokens.first() {
+            if let Some(color) = color_token(first) {
+                return Some(color);
+            }
+        }
+    }
+    None
+}
+
+/// Finds the next gradient function at or after "from": (start of name, index of "(", index of ")").
+fn find_gradient(lower: &str, from: usize) -> Option<(usize, usize, usize)> {
+    let mut search = from;
+    while let Some(p) = lower[search..].find("gradient(") {
+        let g = search + p;
+        let open = g + "gradient".len();
+        let mut start = g;
+        let lb = lower.as_bytes();
+        while start > 0 && (is_css_ident_byte(lb[start - 1])) {
+            start -= 1;
+        }
+        let name = &lower[start..g + "gradient".len()];
+        let base = name
+            .strip_prefix("-webkit-")
+            .or_else(|| name.strip_prefix("-moz-"))
+            .or_else(|| name.strip_prefix("-o-"))
+            .or_else(|| name.strip_prefix("-ms-"))
+            .unwrap_or(name);
+        if GRADIENT_FUNCTIONS.contains(&base) {
+            if let Some(close) = matching_paren(lower, open) {
+                return Some((start, open, close));
+            }
+        }
+        search = open + 1;
+    }
+    None
+}
+
+/// Rewrites "background" and "background-image" declarations that use gradients to a solid color.
+pub fn rewrite_gradient_css(css: &str) -> String {
+    let lower = css.to_ascii_lowercase();
+    if !lower.contains("gradient(") {
+        return css.to_string();
+    }
+    let lb = lower.as_bytes();
+    let mut out = String::with_capacity(css.len());
+    let mut copied = 0;
+    let mut i = 0;
+    while i < lb.len() {
+        if lb[i..].starts_with(b"background")
+            && (i == 0 || !(is_css_ident_byte(lb[i - 1]) || lb[i - 1] == b'.' || lb[i - 1] == b'#'))
+        {
+            let mut name_end = i + "background".len();
+            let is_image = lb[name_end..].starts_with(b"-image");
+            if is_image {
+                name_end += "-image".len();
+            }
+            let name_ok = name_end >= lb.len() || !is_css_ident_byte(lb[name_end]);
+            let mut k = name_end;
+            while k < lb.len() && lb[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if name_ok && k < lb.len() && lb[k] == b':' {
+                // Read the declaration value up to a top-level ';', '}', '{' or end.
+                let vstart = k + 1;
+                let mut v = vstart;
+                let mut depth = 0i32;
+                let mut quote = 0u8;
+                let mut selector = false;
+                while v < lb.len() {
+                    let c = lb[v];
+                    if quote != 0 {
+                        if c == quote {
+                            quote = 0;
+                        }
+                    } else if c == b'"' || c == b'\'' {
+                        quote = c;
+                    } else if c == b'(' {
+                        depth += 1;
+                    } else if c == b')' {
+                        depth -= 1;
+                    } else if depth <= 0 && (c == b';' || c == b'}') {
+                        break;
+                    } else if depth <= 0 && c == b'{' {
+                        selector = true;
+                        break;
+                    }
+                    v += 1;
+                }
+                if !selector {
+                    let value = &css[vstart..v];
+                    let vlower = &lower[vstart..v];
+                    if let Some((_, open, close)) = find_gradient(vlower, 0) {
+                        if let Some(color) = first_gradient_color(&value[open + 1..close]) {
+                            let important = vlower.contains("!important");
+                            out.push_str(&css[copied..i]);
+                            out.push_str(if is_image { "background-color" } else { "background" });
+                            out.push_str(&css[name_end..vstart]);
+                            let lead = value.len() - value.trim_start().len();
+                            out.push_str(&value[..lead]);
+                            out.push_str(&color);
+                            if important {
+                                out.push_str(" !important");
+                            }
+                            copied = v;
+                        }
+                    }
+                    i = v.max(i + 1);
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&css[copied..]);
+    out
+}
+
+/// Applies the gradient fallback to <style> blocks and inline style attributes of an HTML document.
+fn rewrite_gradients_in_html(html: &str) -> String {
+    if !html.to_ascii_lowercase().contains("gradient(") {
+        return html.to_string();
+    }
+    let tags = scan_tags(html);
+    let mut edits: Vec<Edit> = Vec::new();
+    for (s, e) in style_ranges(html, &tags) {
+        let css = &html[s..e];
+        let new = rewrite_gradient_css(css);
+        if new != css {
+            edits.push(Edit { start: s, end: e, text: new });
+        }
+    }
+    for t in &tags {
+        if t.closing {
+            continue;
+        }
+        let src = tag_source(html, t);
+        if let Some((_, s, e)) = attr_span(src, "style") {
+            let val = &src[s..e];
+            let new = rewrite_gradient_css(val);
+            if new != val {
+                edits.push(Edit { start: t.start + s, end: t.start + e, text: new });
+            }
+        }
+    }
+    apply_edits(html, edits)
+}
+
+/// Resolves var(--x) references in "text", also using custom properties defined in "defs".
+fn resolve_css_variables_with(text: &str, defs: &str) -> String {
+    if !text.contains("var(") {
+        return text.to_string();
+    }
+    const MARK: &str = "\n/*sumatrust-defs-end*/\n";
+    let combined = format!("{defs}{MARK}{text}");
+    let resolved = resolve_css_variables(&combined);
+    match resolved.find(MARK) {
+        Some(p) => resolved[p + MARK.len()..].to_string(),
+        None => resolve_css_variables(text),
+    }
+}
+
+/// Rewrites a standalone stylesheet (EPUB/CHM .css): inline-block, variables, gradients.
+pub fn rewrite_stylesheet_css(css: &str, defs: &str) -> String {
+    let mut text = rewrite_inline_block_css(css);
+    if text.contains("var(") {
+        text = resolve_css_variables_with(&text, defs);
+    }
+    rewrite_gradient_css(&text)
+}
+
+/// Override rules giving a solid background for selectors whose linked-stylesheet rule
+/// paints a gradient (linked stylesheets are not modified on disk).
+fn gradient_overrides(css: &str) -> String {
+    let clean = strip_css_comments(css);
+    if !clean.to_ascii_lowercase().contains("gradient(") {
+        return String::new();
+    }
+    let mut out = String::new();
+    let b = clean.as_bytes();
+    let mut selector = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'{' {
+            let sel = selector.trim().to_string();
+            selector.clear();
+            let mut depth = 1;
+            let mut j = i + 1;
+            while j < b.len() && depth > 0 {
+                if b[j] == b'{' {
+                    depth += 1;
+                } else if b[j] == b'}' {
+                    depth -= 1;
+                }
+                j += 1;
+            }
+            let body_end = j.saturating_sub(1).max(i + 1);
+            let body = &clean[i + 1..body_end];
+            if sel.starts_with('@') {
+                if body.contains('{') {
+                    out.push_str(&gradient_overrides(body));
+                }
+            } else if !sel.is_empty() {
+                let fixed = rewrite_gradient_css(body);
+                if fixed != body {
+                    // Re-emit the rewritten background declarations with !important.
+                    let mut decls = Vec::new();
+                    for d in fixed.split(';') {
+                        let dl = d.trim().to_ascii_lowercase();
+                        if dl.starts_with("background") {
+                            let base = d.split("!important").next().unwrap_or(d).trim();
+                            decls.push(format!("{base} !important"));
+                        }
+                    }
+                    if !decls.is_empty() {
+                        out.push_str(&format!("{sel} {{ {}; }}\n", decls.join("; ")));
+                    }
+                }
+            }
+            i = j;
+            continue;
+        }
+        if b[i] == b'}' {
+            selector.clear();
+        } else {
+            let ch = clean[i..].chars().next().unwrap_or(' ');
+            selector.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+
 /// Rewrites every "display: inline-block" declaration (any case, any whitespace
 /// around the colon, "!important" preserved) to "display: inline".
 pub fn rewrite_inline_block_css(css: &str) -> String {
@@ -1784,6 +2224,93 @@ mod tests {
         assert!(out.contains("<link rel=\"stylesheet\" href=\"site.css\">"), "{out}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn gradient_fallback_angles_directions_and_important() {
+        assert_eq!(
+            rewrite_gradient_css("header.hero{background:linear-gradient(135deg,#1f6feb,#164a9e);color:#fff}"),
+            "header.hero{background:#1f6feb;color:#fff}"
+        );
+        assert_eq!(
+            rewrite_gradient_css("a { BACKGROUND : LINEAR-GRADIENT( to right , red , blue ) !important ; }"),
+            "a { background : red !important; }"
+        );
+        assert_eq!(
+            rewrite_gradient_css("a{background:linear-gradient(to bottom left, #abc 0%, #000 100%)}"),
+            "a{background:#abc}"
+        );
+        assert_eq!(
+            rewrite_gradient_css("a{background:linear-gradient(0.5turn, gold, navy)}"),
+            "a{background:gold}"
+        );
+        assert_eq!(
+            rewrite_gradient_css("a{background:linear-gradient(2rad, gold, navy)}"),
+            "a{background:gold}"
+        );
+        assert_eq!(
+            rewrite_gradient_css("a{background-image:repeating-linear-gradient(45deg, teal 0 10px, white 10px 20px)}"),
+            "a{background-color:teal}"
+        );
+        // Selectors that merely contain the word background are not declarations.
+        let sel = ".background:hover{color:red}";
+        assert_eq!(rewrite_gradient_css(sel), sel);
+        let other = "a{border-image:linear-gradient(red, blue)}";
+        assert_eq!(rewrite_gradient_css(other), other);
+    }
+
+    #[test]
+    fn gradient_fallback_nested_functions_and_radial() {
+        assert_eq!(
+            rewrite_gradient_css("a{background:linear-gradient(90deg, rgba(31, 111, 235, 0.9) 0%, rgb(0,0,0) 100%)}"),
+            "a{background:rgba(31, 111, 235, 0.9)}"
+        );
+        assert_eq!(
+            rewrite_gradient_css("a{background:radial-gradient(circle at center, hsl(210, 80%, 50%), white)}"),
+            "a{background:hsl(210, 80%, 50%)}"
+        );
+        assert_eq!(
+            rewrite_gradient_css("a{background-image:repeating-radial-gradient(ellipse farthest-corner at 20% 30%, #123456, #fff) !important}"),
+            "a{background-color:#123456 !important}"
+        );
+        assert_eq!(
+            rewrite_gradient_css("a{background:radial-gradient(rgba(1, 2, 3, .5), rgba(4, 5, 6, .5))}"),
+            "a{background:rgba(1, 2, 3, .5)}"
+        );
+        // Unresolvable first stop: leave the declaration alone.
+        assert_eq!(rewrite_gradient_css("a{background:linear-gradient(var(--missing), blue)}"), "a{background:blue}");
+        let unresolved = "a{background:linear-gradient(var(--missing), var(--other))}";
+        assert_eq!(rewrite_gradient_css(unresolved), unresolved);
+    }
+
+    #[test]
+    fn gradient_fallback_runs_after_css_variable_resolution() {
+        let html = "<html><head><style>:root{--brand:#1f6feb;--brand-dark:#164a9e} header.hero{background:linear-gradient(135deg,var(--brand),var(--brand-dark));color:#fff}</style></head><body><header class=\"hero\"><h1>Title</h1></header></body></html>";
+        let out = preprocess_html(html).expect("changed");
+        assert!(out.contains("header.hero{background:#1f6feb;color:#fff}"), "{out}");
+        assert!(!out.contains("gradient("), "{out}");
+    }
+
+    #[test]
+    fn gradient_fallback_in_inline_style_attributes() {
+        let html = "<html><body><div style=\"padding:4px; background-image: linear-gradient(to right, rgb(10, 20, 30), #fff); color: white\">x</div><p style='background:radial-gradient(red, blue) !important'>y</p></body></html>";
+        let out = preprocess_html(html).expect("changed");
+        assert!(out.contains("style=\"padding:4px; background-color: rgb(10, 20, 30); color: white\""), "{out}");
+        assert!(out.contains("style='background:red !important'"), "{out}");
+    }
+
+    #[test]
+    fn gradient_fallback_in_stylesheets_and_linked_overrides() {
+        let css = ":root{--brand:#1f6feb} .hero{background:linear-gradient(135deg,var(--brand),#000)} .x{display:inline-block}";
+        let out = rewrite_stylesheet_css(css, "");
+        assert!(out.contains(".hero{background:#1f6feb}"), "{out}");
+        assert!(out.contains("display:inline"), "{out}");
+        let split = rewrite_stylesheet_css(".hero{background:linear-gradient(var(--brand),#000)}", ":root{--brand:#abcdef}");
+        assert!(split.contains("background:#abcdef"), "{split}");
+
+        let over = gradient_overrides(".hero { background: linear-gradient(135deg, #1f6feb, #164a9e); color: #fff } p { color: red }");
+        assert_eq!(over.trim(), ".hero { background: #1f6feb !important; }");
+    }
+
 }
 
 /// A preprocessed copy written next to the original HTML file so relative resources keep working.
@@ -1860,19 +2387,10 @@ pub fn preprocess_epub_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
             }
         } else if lower.ends_with(".css") {
             let text = super::decode_text(&data);
-            let mut text = text;
-            let ib = rewrite_inline_block_css(&text);
-            if ib != text {
-                text = ib;
-                data = text.clone().into_bytes();
+            let new = rewrite_stylesheet_css(&text, &all_css);
+            if new != text {
+                data = new.into_bytes();
                 changed = true;
-            }
-            if text.contains("var(") {
-                let resolved = resolve_css_variables(&text);
-                if resolved != text {
-                    data = resolved.into_bytes();
-                    changed = true;
-                }
             }
         }
         entries.push((name, data));

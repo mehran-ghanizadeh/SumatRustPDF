@@ -72,7 +72,7 @@ pub fn stage_chm(path: &Path) -> Result<(StagingDir, PathBuf, PathBuf), String> 
             { let html = normalize_html(&decode_text(&data)); crate::formats::html_fix::preprocess_html_with_css(&html, &all_css).unwrap_or(html).into_bytes() }
         } else if is_text {
             let text = decode_text(&data);
-            if lower.ends_with(".css") { crate::formats::html_fix::rewrite_inline_block_css(&text).into_bytes() } else { text.into_bytes() }
+            if lower.ends_with(".css") { crate::formats::html_fix::rewrite_stylesheet_css(&text, &all_css).into_bytes() } else { text.into_bytes() }
         } else {
             data
         };
