@@ -196,6 +196,11 @@ impl SumatRustApp {
             .bg(t.desk_bg)
             .overflow_hidden()
             .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, window, cx| {
+                if this.has_open_overlay() {
+                    // A menu, dropdown, palette, or modal is open: ignore wheel and Ctrl+wheel.
+                    cx.stop_propagation();
+                    return;
+                }
                 let (dx, dy) = match ev.delta {
                     ScrollDelta::Pixels(p) => (f32::from(p.x) as f64, f32::from(p.y) as f64),
                     ScrollDelta::Lines(l) => (l.x as f64 * 48.0, l.y as f64 * 48.0),

@@ -164,6 +164,10 @@ impl SumatRustApp {
 
         div()
             .id("hamburger-backdrop")
+            .on_scroll(|_ev, _window, cx| {
+                // Swallow wheel events so nothing underneath scrolls while an overlay is open.
+                cx.stop_propagation();
+            })
             .absolute()
             .inset_0()
             .on_mouse_down(
@@ -242,6 +246,10 @@ impl SumatRustApp {
     fn render_zoom_menu_backdrop(&mut self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("zoom-backdrop")
+            .on_scroll(|_ev, _window, cx| {
+                // Swallow wheel events so nothing underneath scrolls while an overlay is open.
+                cx.stop_propagation();
+            })
             .absolute()
             .inset_0()
             .on_mouse_down(
@@ -599,6 +607,10 @@ impl SumatRustApp {
 
         div()
             .id("settings-backdrop")
+            .on_scroll(|_ev, _window, cx| {
+                // Swallow wheel events so nothing underneath scrolls while an overlay is open.
+                cx.stop_propagation();
+            })
             .absolute()
             .inset_0()
             .bg(t.backdrop)
@@ -743,6 +755,10 @@ impl SumatRustApp {
 
         div()
             .id("password-backdrop")
+            .on_scroll(|_ev, _window, cx| {
+                // Swallow wheel events so nothing underneath scrolls while an overlay is open.
+                cx.stop_propagation();
+            })
             .absolute()
             .inset_0()
             .bg(t.backdrop)
@@ -817,6 +833,10 @@ impl SumatRustApp {
 
         div()
             .id("about-backdrop")
+            .on_scroll(|_ev, _window, cx| {
+                // Swallow wheel events so nothing underneath scrolls while an overlay is open.
+                cx.stop_propagation();
+            })
             .absolute()
             .inset_0()
             .bg(t.backdrop)
@@ -957,6 +977,10 @@ impl SumatRustApp {
 
         div()
             .id("palette-backdrop")
+            .on_scroll(|_ev, _window, cx| {
+                // Swallow wheel events so nothing underneath scrolls while an overlay is open.
+                cx.stop_propagation();
+            })
             .absolute()
             .inset_0()
             .bg(t.backdrop)
