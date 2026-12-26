@@ -26,6 +26,8 @@ struct OpenDoc {
     meta: DocumentMeta,
     /// Temporary files for converted formats (TXT, MHTML, CHM); removed on drop/close.
     _staging: Option<crate::formats::StagingDir>,
+    /// Preprocessed HTML copy stored next to the original; removed on close.
+    _sidecar: Option<crate::formats::html_fix::SidecarFile>,
 }
 
 enum WorkerCmd {
@@ -377,6 +379,7 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         return Err(EngineError::OpenFailed(format!("file not found: {}", path.display())));
     }
     let ext = extension_of(path);
+    let mut sidecar: Option<crate::formats::html_fix::SidecarFile> = None;
     let fail = |e: String| EngineError::OpenFailed(e);
 
     let (mut doc, staging, layout_em): (Document, Option<crate::formats::StagingDir>, f32) = match ext.as_str() {
@@ -389,6 +392,7 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         "mht" | "mhtm" | "mhtml" => {
             let bytes = std::fs::read(path).map_err(|e| fail(format!("cannot read MHTML file: {e}")))?;
             let (dir, html) = crate::formats::mhtml::stage_mhtml(&bytes).map_err(fail)?;
+            crate::formats::html_fix::preprocess_file_in_place(&html);
             let doc = open_staged_path(&html)?;
             (doc, Some(dir), REFLOW_EM)
         }
@@ -420,6 +424,45 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
                 }
             };
             (doc, None, REFLOW_EM)
+        }
+        "html" | "htm" | "xhtml" => {
+            let bytes = std::fs::read(path).map_err(|e| fail(format!("cannot read HTML file: {e}")))?;
+            let text = crate::formats::decode_text(&bytes);
+            match crate::formats::html_fix::preprocess_html(&text) {
+                Some(fixed) => {
+                    match crate::formats::html_fix::SidecarFile::create_next_to(path, fixed.as_bytes()) {
+                        Ok(side) => {
+                            let doc = open_staged_path(side.path())?;
+                            sidecar = Some(side);
+                            (doc, None, REFLOW_EM)
+                        }
+                        Err(_) => {
+                            // Original folder is not writable: stage elsewhere and point relative URLs at it.
+                            let dir = crate::formats::StagingDir::create().map_err(|e| fail(e.to_string()))?;
+                            let fixed = crate::formats::html_fix::absolutize_relative_urls(&fixed, path.parent());
+                            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("document.html");
+                            let staged = dir.write(name, fixed.as_bytes()).map_err(|e| fail(e.to_string()))?;
+                            let doc = open_staged_path(&staged)?;
+                            (doc, Some(dir), REFLOW_EM)
+                        }
+                    }
+                }
+                None => {
+                    let path_str = path.to_str().ok_or_else(|| fail("non-UTF-8 path".into()))?;
+                    let doc = Document::open(path_str).map_err(|e| fail(e.to_string()))?;
+                    (doc, None, REFLOW_EM)
+                }
+            }
+        }
+        "epub" => {
+            if let Some((dir, staged)) = crate::formats::html_fix::stage_epub_if_needed(path) {
+                let doc = open_staged(&staged, "epub")?;
+                (doc, Some(dir), REFLOW_EM)
+            } else {
+                let path_str = path.to_str().ok_or_else(|| fail("non-UTF-8 path".into()))?;
+                let doc = Document::open(path_str).map_err(|e| fail(e.to_string()))?;
+                (doc, None, REFLOW_EM)
+            }
         }
         _ => {
             let path_str = path.to_str().ok_or_else(|| fail("non-UTF-8 path".into()))?;
@@ -475,6 +518,7 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
     Ok(OpenDoc {
         doc,
         _staging: staging,
+        _sidecar: sidecar,
         meta: DocumentMeta {
             path: path.to_path_buf(),
             title,
@@ -1319,5 +1363,6 @@ mod tests {
         assert!(dark_pixels(&page) > 200);
         crate::reflow_fonts::set_reflow_fonts(sumatrust_core::fonts::ReflowFontSettings::default());
         let _ = std::fs::remove_file(path);
+
     }
 }
