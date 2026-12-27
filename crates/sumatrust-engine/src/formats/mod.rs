@@ -3,7 +3,9 @@
 
 pub mod cbr;
 pub mod html_fix;
+pub mod azw3;
 pub mod chm;
+pub mod fb2z;
 pub mod mobi;
 pub mod mhtml;
 pub mod markdown;

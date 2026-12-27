@@ -283,6 +283,8 @@ impl SumatRustApp {
                     for (label, exts) in sumatrust_core::formats::FORMAT_GROUPS {
                         dialog = dialog.add_filter(label, exts);
                     }
+                    // Compound extension: the dialog matches it by the full ".fb2.zip" suffix.
+                    dialog = dialog.add_filter("Compressed FictionBook (.fb2.zip)", &["fb2.zip"]);
                     dialog.add_filter("All Files", &["*"]).pick_files()
                 })
                 .await;

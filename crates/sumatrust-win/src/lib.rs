@@ -14,7 +14,8 @@ pub const APP_USER_MODEL_ID: &str = "SumatRustPDF.Reader";
 /// Application display name.
 pub const APP_NAME: &str = "SumatRustPDF";
 
-/// File extensions (with leading dot) supported by the reader, derived from the core registry.
+/// File extensions (with leading dot) registered in HKCU, derived from the core registry
+/// (extensions opened but not associated, such as .fb2z and .azw3, are excluded).
 pub fn supported_extensions_dotted() -> Vec<String> {
     sumatrust_core::formats::dotted_extensions()
 }
@@ -43,14 +44,31 @@ mod tests {
         assert!(is_supported_document(Path::new("Help.chm")));
         assert!(is_supported_document(Path::new("page.mhtml")));
         assert!(!is_supported_document(Path::new("noext")));
+        assert!(is_supported_document(Path::new("book.fb2z")));
+        assert!(is_supported_document(Path::new("BOOK.FB2.ZIP")));
+        assert!(is_supported_document(Path::new("kindle.azw3")));
+        assert!(!is_supported_document(Path::new("archive.zip")));
     }
 
     #[test]
     fn win_registry_matches_core_registry() {
         let dotted = supported_extensions_dotted();
         assert_eq!(dotted.len(), 25);
-        assert_eq!(dotted.len(), sumatrust_core::formats::SUPPORTED_EXTENSIONS.len());
-        for e in ["oxps", "html", "htm", "xhtml", "mhtm", "mhtml", "mht", "chm", "txt", "svg", "svgz", "wmf", "emf"] {
+        assert_eq!(
+            dotted.len(),
+            sumatrust_core::formats::SUPPORTED_EXTENSIONS.len()
+                - sumatrust_core::formats::REGISTRY_EXCLUDED_EXTENSIONS.len()
+        );
+        for e in [".fb2z", ".azw3", ".zip"] {
+            assert!(
+                !dotted.contains(&e.to_string()),
+                "{e} must not be registered in HKCU"
+            );
+        }
+        for e in [
+            "oxps", "html", "htm", "xhtml", "mhtm", "mhtml", "mht", "chm", "txt", "svg", "svgz",
+            "wmf", "emf",
+        ] {
             assert!(dotted.contains(&format!(".{e}")));
         }
     }

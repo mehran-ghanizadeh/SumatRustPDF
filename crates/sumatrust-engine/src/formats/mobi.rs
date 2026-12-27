@@ -32,15 +32,15 @@ fn sniff_image(data: &[u8]) -> (&'static str, &'static str) {
 }
 
 
-fn be16(b: &[u8], at: usize) -> Option<u16> {
+pub(crate) fn be16(b: &[u8], at: usize) -> Option<u16> {
     b.get(at..at + 2).map(|s| u16::from_be_bytes([s[0], s[1]]))
 }
-fn be32(b: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn be32(b: &[u8], at: usize) -> Option<u32> {
     b.get(at..at + 4).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
 }
 
 /// PalmDOC LZ77 decompression.
-fn palmdoc_decompress(data: &[u8]) -> Vec<u8> {
+pub(crate) fn palmdoc_decompress(data: &[u8]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::with_capacity(data.len() * 2);
     let mut i = 0;
     while i < data.len() {
@@ -94,7 +94,7 @@ fn trailing_varlen(data: &[u8]) -> usize {
 }
 
 /// Removes MOBI trailing entries (indices, multibyte overlap) from a text record.
-fn strip_trailing(record: &[u8], flags: u16) -> &[u8] {
+pub(crate) fn strip_trailing(record: &[u8], flags: u16) -> &[u8] {
     let mut data = record;
     for bit in (1..16).rev() {
         if flags & (1 << bit) != 0 {
@@ -115,14 +115,14 @@ fn strip_trailing(record: &[u8], flags: u16) -> &[u8] {
 }
 
 
-struct HuffTables {
+pub(crate) struct HuffTables {
     code_dict: [(u8, bool, u32); 256],
     min_codes: [u32; 33],
     max_codes: [u32; 33],
     dictionary: Vec<(Vec<u8>, bool)>,
 }
 
-fn load_huff_tables(bytes: &[u8], offsets: &[usize], r0: &[u8], m: usize) -> Option<HuffTables> {
+pub(crate) fn load_huff_tables(bytes: &[u8], offsets: &[usize], r0: &[u8], m: usize) -> Option<HuffTables> {
     let start = be32(r0, m + 0x60)? as usize;
     let count = be32(r0, m + 0x64)? as usize;
     if count == 0 || start == 0 || start >= offsets.len().saturating_sub(1) {
@@ -183,7 +183,7 @@ fn load_huff_tables(bytes: &[u8], offsets: &[usize], r0: &[u8], m: usize) -> Opt
     Some(tables)
 }
 
-fn huff_decode_record(data: &[u8], tables: &HuffTables) -> Option<Vec<u8>> {
+pub(crate) fn huff_decode_record(data: &[u8], tables: &HuffTables) -> Option<Vec<u8>> {
     let mut dict = tables.dictionary.clone();
     huff_unpack(data, tables, &mut dict, 0)
 }

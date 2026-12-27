@@ -7,7 +7,7 @@
 | Group | Extensions |
 | --- | --- |
 | PDF | `.pdf` |
-| E-books and XPS | `.epub`, `.fb2`, `.cbz`, `.cbr`, `.mobi`, `.prc`, `.azw`, `.xps`, `.oxps` |
+| E-books and XPS | `.epub`, `.fb2`, `.fb2z` / `.fb2.zip`, `.cbz`, `.cbr`, `.mobi`, `.prc`, `.azw`, `.azw3`, `.xps`, `.oxps` |
 | Web pages | `.html`, `.htm`, `.xhtml`, `.mhtml`, `.mhtm`, `.mht` |
 | Compiled HTML Help | `.chm` |
 | Plain text | `.txt` |
@@ -17,6 +17,9 @@
 ## Features
 
 - **MOBI e-books** (`.mobi`, `.prc`, `.azw`) with embedded images and a table of contents built from headings. DRM-protected files show a clear error.
+- **Compressed FictionBook** (`.fb2z`, `.fb2.zip`): the `.fb2` inside the ZIP archive is extracted and opened with the native FB2 handler. Plain `.zip` files are not treated as documents.
+- **DRM-free Kindle KF8** (`.azw3`), including standalone KF8 and joint MOBI6+KF8 files: skeletons and fragments are rebuilt, and embedded images, CSS flows, cover, and table of contents are kept. DRM-protected files show a clear error.
+- `.fb2z`, `.fb2.zip` and `.azw3` can be opened from Open, drag-and-drop, and the command line, but are not registered in the per-user (HKCU) file associations.
 - **CBR comics** (`.cbr`, RAR archives) with pages in natural order (`page2` before `page10`).
 - **Single standalone `.exe`** (about 22 MB) with no third-party DLLs. No administrator rights are required.
 - **Categorized Settings** (Appearance, Fonts, System) with theme, accent, page color, and file-association controls.

@@ -390,7 +390,10 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
     if !path.exists() {
         return Err(EngineError::OpenFailed(format!("file not found: {}", path.display())));
     }
-    let ext = extension_of(path);
+    let mut ext = extension_of(path);
+    if ext == "zip" && sumatrust_core::formats::is_fb2_zip_name(path) {
+        ext = "fb2z".to_string();
+    }
     #[cfg(windows)]
     if matches!(ext.as_str(), "wmf" | "emf") {
         let bytes = std::fs::read(path).map_err(|e| EngineError::OpenFailed(format!("cannot read metafile: {e}")))?;
@@ -451,6 +454,16 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         }
         "mobi" | "prc" | "azw" => {
             let (dir, epub) = crate::formats::mobi::stage_mobi(path).map_err(fail)?;
+            let doc = open_staged(&epub, "epub")?;
+            (doc, Some(dir), REFLOW_EM)
+        }
+        "fb2z" => {
+            let (dir, fb2) = crate::formats::fb2z::stage_fb2z(path).map_err(fail)?;
+            let doc = open_staged_path(&fb2)?;
+            (doc, Some(dir), REFLOW_EM)
+        }
+        "azw3" => {
+            let (dir, epub) = crate::formats::azw3::stage_azw3(path).map_err(fail)?;
             let doc = open_staged(&epub, "epub")?;
             (doc, Some(dir), REFLOW_EM)
         }
@@ -1265,10 +1278,119 @@ mod tests {
     #[test]
     fn engine_supports_every_registered_extension() {
         use sumatrust_core::formats::SUPPORTED_EXTENSIONS;
-        assert_eq!(SUPPORTED_EXTENSIONS.len(), 25);
-        for ext in ["html", "htm", "xhtml", "mht", "mhtm", "mhtml", "chm", "txt", "oxps", "xps", "pdf", "epub", "cbz", "fb2", "mobi", "prc", "azw", "cbr", "svg", "svgz", "wmf", "emf", "md", "markdown", "mkd"] {
+        assert_eq!(SUPPORTED_EXTENSIONS.len(), 27);
+        for ext in ["html", "htm", "xhtml", "mht", "mhtm", "mhtml", "chm", "txt", "oxps", "xps", "pdf", "epub", "cbz", "fb2", "mobi", "prc", "azw", "cbr", "svg", "svgz", "wmf", "emf", "md", "markdown", "mkd", "fb2z", "azw3"] {
             assert!(SUPPORTED_EXTENSIONS.contains(&ext), "{ext}");
         }
+    }
+
+    #[test]
+    fn opens_renders_and_searches_fb2z_and_fb2_zip() {
+        let _guard = STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let z = crate::formats::fb2z::tests::zip_entries(&[(
+            "book.fb2",
+            crate::formats::fb2z::tests::SAMPLE_FB2.as_bytes(),
+        )]);
+        for name in ["novel.fb2z", "novel.fb2.zip", "NOVEL.FB2.ZIP"] {
+            let path = temp_file(name, &z);
+            let engine = MuPdfEngine::new();
+            let (handle, meta) = engine
+                .open(&path, None)
+                .unwrap_or_else(|e| panic!("open {name}: {e:?}"));
+            assert!(meta.page_count >= 1, "{name}: page count >= 1");
+            let page = render_ok(&engine, handle, 0);
+            let ink = page
+                .bgra
+                .chunks_exact(4)
+                .filter(|px| px[0] < 200 || px[1] < 200 || px[2] < 200)
+                .count();
+            assert!(ink > 50, "{name}: render is not blank ({ink})");
+            assert!(
+                search_all(&engine, handle, meta.page_count, "fb2zneedle") >= 1,
+                "{name}: text searchable"
+            );
+            engine.close(handle);
+            let _ = std::fs::remove_file(path);
+        }
+        let plain = temp_file("archive.zip", &z);
+        assert!(!sumatrust_core::formats::is_supported_document(&plain));
+    }
+
+    #[test]
+    fn opens_renders_and_searches_drm_free_azw3() {
+        let _guard = STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::formats::azw3::tests::{Kf8Options, synth_azw3};
+        for (name, opts) in [
+            (
+                "kindle.azw3",
+                Kf8Options {
+                    encryption: 0,
+                    palmdoc: false,
+                    joint: false,
+                },
+            ),
+            (
+                "kindle-palmdoc.azw3",
+                Kf8Options {
+                    encryption: 0,
+                    palmdoc: true,
+                    joint: false,
+                },
+            ),
+            (
+                "kindle-joint.azw3",
+                Kf8Options {
+                    encryption: 0,
+                    palmdoc: false,
+                    joint: true,
+                },
+            ),
+        ] {
+            let path = temp_file(name, &synth_azw3(&opts));
+            let engine = MuPdfEngine::new();
+            let (handle, meta) = engine
+                .open(&path, None)
+                .unwrap_or_else(|e| panic!("open {name}: {e:?}"));
+            assert!(meta.page_count >= 1, "{name}: page count >= 1");
+            let page = render_ok(&engine, handle, 0);
+            let ink = page
+                .bgra
+                .chunks_exact(4)
+                .filter(|px| px[0] < 200 || px[1] < 200 || px[2] < 200)
+                .count();
+            assert!(ink > 50, "{name}: render is not blank ({ink})");
+            assert!(
+                search_all(&engine, handle, meta.page_count, "azw3needle") >= 1,
+                "{name}: English text searchable"
+            );
+            assert!(
+                search_all(&engine, handle, meta.page_count, "فارسی") >= 1,
+                "{name}: Persian text searchable"
+            );
+            engine.close(handle);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn drm_protected_azw3_fails_with_friendly_message() {
+        let data =
+            crate::formats::azw3::tests::synth_azw3(&crate::formats::azw3::tests::Kf8Options {
+                encryption: 2,
+                palmdoc: false,
+                joint: false,
+            });
+        let path = temp_file("drm.azw3", &data);
+        let engine = MuPdfEngine::new();
+        match engine.open(&path, None) {
+            Err(EngineError::OpenFailed(msg)) => {
+                assert_eq!(msg, crate::formats::azw3::DRM_MESSAGE);
+                assert!(msg.contains("DRM"), "{msg}");
+            }
+            Err(e) => panic!("unexpected error {e:?}"),
+            Ok(_) => panic!("DRM azw3 must not open"),
+        }
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
