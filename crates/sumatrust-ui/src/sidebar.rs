@@ -1,6 +1,6 @@
 use crate::app::SumatRustApp;
 use crate::icons;
-use crate::tabs::SidebarMode;
+use crate::tabs::{SidebarMode, is_outline_rtl};
 use gpui::{
     div, img, prelude::*, px, rgb, AnyElement, Context, FontWeight, ImageSource, MouseButton,
     ObjectFit, ScrollDelta, SharedString, Window,
@@ -49,14 +49,15 @@ impl SumatRustApp {
 
         let body: AnyElement = match mode {
             SidebarMode::Contents => {
-                let (rows, scroll_y, current_page) = if let Some(tab) = self.active_tab() {
+                let (rows, scroll_y, current_page, rtl) = if let Some(tab) = self.active_tab() {
                     (
                         tab.flattened_outline(),
                         tab.sidebar_scroll_y,
                         tab.view_state.current_page,
+                        is_outline_rtl(&tab.outline),
                     )
                 } else {
-                    (Vec::new(), 0.0, 0)
+                    (Vec::new(), 0.0, 0, false)
                 };
 
                 if rows.is_empty() {
@@ -115,16 +116,15 @@ impl SumatRustApp {
                                 .left(px(0.0))
                                 .w_full()
                                 .h(px(OUTLINE_ROW_HEIGHT as f32))
-                                .pl(px(indent))
-                                .pr(px(8.0))
+                                .when(rtl, |el| el.flex_row_reverse().pr(px(indent)).pl(px(8.0)))
+                                .when(!rtl, |el| el.pl(px(indent)).pr(px(8.0)))
                                 .flex()
                                 .items_center()
                                 .gap(px(4.0))
                                 .cursor_pointer()
                                 .when(is_active, |el| {
-                                    el.bg(t.surface_elevated)
-                                        .border_l_2()
-                                        .border_color(t.accent)
+                                    let el = el.bg(t.surface_elevated).border_color(t.accent);
+                                    if rtl { el.border_r_2() } else { el.border_l_2() }
                                 })
                                 .hover(move |s| s.bg(t.hover_bg))
                                 .on_mouse_down(
@@ -138,6 +138,8 @@ impl SumatRustApp {
                                 .child(if row.has_children {
                                     let caret = if row.expanded {
                                         icons::CHEVRON_DOWN
+                                    } else if rtl {
+                                        icons::CHEVRON_LEFT
                                     } else {
                                         icons::CHEVRON_RIGHT
                                     };
@@ -178,6 +180,7 @@ impl SumatRustApp {
                                             t.muted_fg
                                         })
                                         .when(is_active, |el| el.font_weight(FontWeight::SEMIBOLD))
+                                        .when(rtl, |el| el.text_right())
                                         .child(title),
                                 ),
                         );

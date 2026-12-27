@@ -357,6 +357,47 @@ impl DocumentTab {
     }
 }
 
+/// Returns true when the character is a letter from the Arabic/Persian script blocks.
+fn is_persian_arabic_letter(c: char) -> bool {
+    if !c.is_alphabetic() {
+        return false;
+    }
+    matches!(
+        c as u32,
+        0x0600..=0x06FF      // Arabic
+            | 0x0750..=0x077F // Arabic Supplement
+            | 0x0870..=0x089F // Arabic Extended-B
+            | 0x08A0..=0x08FF // Arabic Extended-A
+            | 0xFB50..=0xFDFF // Arabic Presentation Forms-A
+            | 0xFE70..=0xFEFF // Arabic Presentation Forms-B
+    )
+}
+
+fn count_outline_letters(items: &[OutlineItem], persian: &mut usize, total: &mut usize) {
+    for item in items {
+        for c in item.title.chars() {
+            if c.is_alphabetic() {
+                *total += 1;
+                if is_persian_arabic_letter(c) {
+                    *persian += 1;
+                }
+            }
+        }
+        count_outline_letters(&item.children, persian, total);
+    }
+}
+
+/// True when strictly more than half of the alphabetic characters in all
+/// outline (Contents) titles, including nested children, are Persian/Arabic
+/// letters. Digits, punctuation, spaces and symbols are ignored. An empty
+/// outline, or an exact 50/50 tie, returns false.
+pub fn is_outline_rtl(items: &[OutlineItem]) -> bool {
+    let mut persian = 0usize;
+    let mut total = 0usize;
+    count_outline_letters(items, &mut persian, &mut total);
+    persian * 2 > total
+}
+
 fn flatten_outline_rec(
     items: &[OutlineItem],
     depth: usize,
@@ -445,5 +486,77 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].depth, 1);
         assert_eq!(rows[1].page, Some(2));
+    }
+    fn item(title: &str, children: Vec<OutlineItem>) -> OutlineItem {
+        OutlineItem {
+            title: title.into(),
+            page: Some(0),
+            children,
+        }
+    }
+
+    #[test]
+    fn outline_rtl_empty_is_false() {
+        assert!(!is_outline_rtl(&[]));
+        assert!(!is_outline_rtl(&[item("", vec![]), item("123 - ...", vec![])]));
+    }
+
+    #[test]
+    fn outline_rtl_english_is_false() {
+        let outline = vec![
+            item("Chapter 1: Introduction", vec![item("Section 1.1", vec![])]),
+            item("Appendix", vec![]),
+        ];
+        assert!(!is_outline_rtl(&outline));
+    }
+
+    #[test]
+    fn outline_rtl_exact_tie_is_false() {
+        // 3 Persian letters + 3 Latin letters = exactly 50%.
+        assert!(!is_outline_rtl(&[item("abc سلم", vec![])]));
+        // Tie spread across siblings and nested children.
+        let outline = vec![item("ab", vec![item("سل", vec![])]), item("c م", vec![])];
+        assert!(!is_outline_rtl(&outline));
+    }
+
+    #[test]
+    fn outline_rtl_majority_persian_is_true() {
+        // 6 Persian letters + 4 Latin letters = 60% Persian.
+        assert!(is_outline_rtl(&[item("abcd سلامم", vec![])]));
+        let outline = vec![item("فصل اول", vec![]), item("Intro", vec![])];
+        assert!(is_outline_rtl(&outline));
+    }
+
+    #[test]
+    fn outline_rtl_ignores_digits_punctuation_and_symbols() {
+        // Letters: "سلام" (4 Persian) + "ab" (2 Latin) => RTL, even with many
+        // digits, punctuation and symbols around them.
+        let outline = vec![item("۱۲۳ 456 !!! (ab) ... سلام؟ 😀 99%", vec![])];
+        assert!(is_outline_rtl(&outline));
+        // Letters: "abc" (3) + "سل" (2) => LTR despite Persian digits/punctuation.
+        let outline = vec![item("۱۲۳۴۵۶۷۸۹۰ «سل» abc", vec![])];
+        assert!(!is_outline_rtl(&outline));
+    }
+
+    #[test]
+    fn outline_rtl_counts_nested_children() {
+        // Top level is English (7 letters); nested children are Persian.
+        let outline = vec![item(
+            "Chapter",
+            vec![
+                item("بخش اول", vec![item("زیربخش", vec![])]),
+                item("بخش دوم", vec![]),
+            ],
+        )];
+        // Without children: 0 Persian of 7 => false. With children included => true.
+        assert!(!is_outline_rtl(&[item("Chapter", vec![])]));
+        assert!(is_outline_rtl(&outline));
+
+        // Nested English children flip a Persian top level back to LTR.
+        let outline = vec![item(
+            "فصل",
+            vec![item("Introduction", vec![item("Overview", vec![])])],
+        )];
+        assert!(!is_outline_rtl(&outline));
     }
 }
