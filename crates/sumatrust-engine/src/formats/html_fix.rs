@@ -1481,7 +1481,7 @@ fn swap_align(src: &str, style: Option<&str>, new: &str) -> String {
 // SVG text shaping through usvg (HarfRust + unicode-bidi)
 // ---------------------------------------------------------------------------
 
-fn active_persian_family() -> &'static str {
+pub(crate) fn svg_persian_family() -> &'static str {
     let s = crate::reflow_fonts::current_reflow_fonts();
     if s.override_persian_font {
         s.persian_font.family()
@@ -1490,7 +1490,7 @@ fn active_persian_family() -> &'static str {
     }
 }
 
-fn font_db() -> Arc<usvg::fontdb::Database> {
+pub(crate) fn svg_font_db() -> Arc<usvg::fontdb::Database> {
     static DB: OnceLock<Mutex<HashMap<String, Arc<usvg::fontdb::Database>>>> = OnceLock::new();
     let settings = crate::reflow_fonts::current_reflow_fonts();
     let key = format!("{settings:?}");
@@ -1528,7 +1528,7 @@ fn font_db() -> Arc<usvg::fontdb::Database> {
             db.load_font_data(bytes);
         }
     }
-    let persian = active_persian_family();
+    let persian = svg_persian_family();
     db.set_sans_serif_family(persian);
     db.set_serif_family(persian);
     let db = Arc::new(db);
@@ -1558,10 +1558,10 @@ fn svg_text_to_paths(svg: &str) -> Option<String> {
         source = source.replacen("<SVG", "<svg xmlns=\"http://www.w3.org/2000/svg\"", 1);
     }
     let settings = crate::reflow_fonts::current_reflow_fonts();
-    let family = active_persian_family();
+    let family = svg_persian_family();
     let mut opt = usvg::Options::default();
     opt.font_family = family.to_string();
-    opt.fontdb = font_db();
+    opt.fontdb = svg_font_db();
     if settings.override_persian_font {
         opt.style_sheet = Some(format!("text, tspan {{ font-family: \"{family}\" !important; }}"));
     }

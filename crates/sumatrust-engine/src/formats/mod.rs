@@ -6,7 +6,9 @@ pub mod html_fix;
 pub mod chm;
 pub mod mobi;
 pub mod mhtml;
+pub mod metafile;
 pub mod staging;
+pub mod svg;
 pub mod txt;
 pub mod zipstore;
 

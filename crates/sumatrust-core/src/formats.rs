@@ -2,13 +2,13 @@
 //! Reused by the file picker, drag-and-drop, HKCU file associations, jump list, and engine dispatch.
 
 /// All supported extensions, lowercase, without a leading dot.
-pub const SUPPORTED_EXTENSIONS: [&str; 18] = [
+pub const SUPPORTED_EXTENSIONS: [&str; 22] = [
     "pdf", "epub", "xps", "oxps", "cbz", "fb2", "html", "htm", "xhtml", "mhtm", "mhtml", "mht",
-    "chm", "txt", "mobi", "prc", "azw", "cbr",
+    "chm", "txt", "mobi", "prc", "azw", "cbr", "svg", "svgz", "wmf", "emf",
 ];
 
 /// Logical groups used by the file picker.
-pub const FORMAT_GROUPS: [(&str, &[&str]); 5] = [
+pub const FORMAT_GROUPS: [(&str, &[&str]); 6] = [
     ("PDF Documents", &["pdf"]),
     ("E-books and XPS", &["epub", "fb2", "cbz", "cbr", "mobi", "prc", "azw", "xps", "oxps"]),
     (
@@ -17,6 +17,7 @@ pub const FORMAT_GROUPS: [(&str, &[&str]); 5] = [
     ),
     ("Compiled HTML Help (CHM)", &["chm"]),
     ("Text Files", &["txt"]),
+    ("Vector Graphics (SVG / WMF / EMF)", &["svg", "svgz", "wmf", "emf"]),
 ];
 
 /// Lowercased extension of `path` without the dot, if any.
@@ -58,10 +59,10 @@ mod tests {
 
     #[test]
     fn registry_contains_all_fourteen_extensions() {
-        assert_eq!(SUPPORTED_EXTENSIONS.len(), 18);
+        assert_eq!(SUPPORTED_EXTENSIONS.len(), 22);
         for e in [
             "pdf", "epub", "xps", "oxps", "cbz", "fb2", "html", "htm", "xhtml", "mhtm", "mhtml",
-            "mht", "chm", "txt",
+            "mht", "chm", "txt", "svg", "svgz", "wmf", "emf",
         ] {
             assert!(is_supported_extension(e), "{e} missing");
             assert!(is_supported_extension(&format!(".{}", e.to_ascii_uppercase())));

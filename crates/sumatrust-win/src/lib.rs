@@ -48,9 +48,9 @@ mod tests {
     #[test]
     fn win_registry_matches_core_registry() {
         let dotted = supported_extensions_dotted();
-        assert_eq!(dotted.len(), 18);
+        assert_eq!(dotted.len(), 22);
         assert_eq!(dotted.len(), sumatrust_core::formats::SUPPORTED_EXTENSIONS.len());
-        for e in ["oxps", "html", "htm", "xhtml", "mhtm", "mhtml", "mht", "chm", "txt"] {
+        for e in ["oxps", "html", "htm", "xhtml", "mhtm", "mhtml", "mht", "chm", "txt", "svg", "svgz", "wmf", "emf"] {
             assert!(dotted.contains(&format!(".{e}")));
         }
     }

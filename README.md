@@ -11,6 +11,7 @@
 | Web pages | `.html`, `.htm`, `.xhtml`, `.mhtml`, `.mhtm`, `.mht` |
 | Compiled HTML Help | `.chm` |
 | Plain text | `.txt` |
+| Vector graphics | `.svg`, `.svgz`, `.wmf`, `.emf` |
 
 ## Features
 

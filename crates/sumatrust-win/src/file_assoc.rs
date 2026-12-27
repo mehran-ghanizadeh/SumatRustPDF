@@ -264,7 +264,7 @@ mod tests {
             k.prog_id_open_command,
             "Software\\Classes\\SumatRustPDF.Document\\shell\\open\\command"
         );
-        assert_eq!(k.open_with_progids.len(), 18);
+        assert_eq!(k.open_with_progids.len(), 22);
         assert_eq!(k.open_with_progids[0], "Software\\Classes\\.pdf\\OpenWithProgids");
         assert_eq!(k.open_with_progids[13], "Software\\Classes\\.txt\\OpenWithProgids");
         assert!(k.open_with_progids.contains(&"Software\\Classes\\.chm\\OpenWithProgids".to_string()));

@@ -22,7 +22,10 @@ const REFLOW_EM: f32 = 12.0;
 const DEFAULT_CACHE_BYTES: usize = 128 * 1024 * 1024; // 128 MiB
 
 struct OpenDoc {
-    doc: Document,
+    /// None for native metafile (WMF/EMF) documents rendered through GDI+.
+    doc: Option<Document>,
+    #[cfg(windows)]
+    metafile: Option<crate::formats::metafile::MetafileDoc>,
     meta: DocumentMeta,
     /// Temporary files for converted formats (TXT, MHTML, CHM); removed on drop/close.
     _staging: Option<crate::formats::StagingDir>,
@@ -310,6 +313,10 @@ fn worker_loop(
                     continue;
                 }
                 let res = match docs.get(&handle) {
+                    #[cfg(windows)]
+                    Some(open) if open.metafile.is_some() => {
+                        open.metafile.as_ref().expect("metafile").render(req)
+                    }
                     Some(open) => render_mupdf(open, req),
                     None => Err(EngineError::InvalidHandle),
                 };
@@ -323,7 +330,10 @@ fn worker_loop(
             }
             WorkerCmd::Outline { handle, reply } => {
                 let res = match docs.get(&handle) {
-                    Some(open) => Ok(extract_outline(&open.doc, open.meta.page_count)),
+                    Some(open) => match open.doc.as_ref() {
+                        Some(doc) => Ok(extract_outline(doc, open.meta.page_count)),
+                        None => Ok(Vec::new()),
+                    },
                     None => Err(EngineError::InvalidHandle),
                 };
                 let _ = reply.send(res);
@@ -379,6 +389,30 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         return Err(EngineError::OpenFailed(format!("file not found: {}", path.display())));
     }
     let ext = extension_of(path);
+    #[cfg(windows)]
+    if matches!(ext.as_str(), "wmf" | "emf") {
+        let bytes = std::fs::read(path).map_err(|e| EngineError::OpenFailed(format!("cannot read metafile: {e}")))?;
+        let mf = crate::formats::metafile::MetafileDoc::open(bytes).map_err(EngineError::OpenFailed)?;
+        let title = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Document")
+            .to_string();
+        let size = mf.size;
+        return Ok(OpenDoc {
+            doc: None,
+            metafile: Some(mf),
+            _staging: None,
+            _sidecar: None,
+            meta: DocumentMeta {
+                path: path.to_path_buf(),
+                title,
+                page_count: 1,
+                page_sizes: vec![size],
+                is_reflowable: false,
+            },
+        });
+    }
     let mut sidecar: Option<crate::formats::html_fix::SidecarFile> = None;
     let fail = |e: String| EngineError::OpenFailed(e);
 
@@ -413,6 +447,11 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         "cbr" => {
             let (dir, cbz) = crate::formats::cbr::stage_cbr(path).map_err(fail)?;
             let doc = open_staged(&cbz, "cbz")?;
+            (doc, Some(dir), REFLOW_EM)
+        }
+        "svg" | "svgz" => {
+            let (dir, staged) = crate::formats::svg::stage_svg(path).map_err(fail)?;
+            let doc = open_staged_path(&staged)?;
             (doc, Some(dir), REFLOW_EM)
         }
         "oxps" => {
@@ -517,7 +556,9 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         .to_string();
 
     Ok(OpenDoc {
-        doc,
+        doc: Some(doc),
+        #[cfg(windows)]
+        metafile: None,
         _staging: staging,
         _sidecar: sidecar,
         meta: DocumentMeta {
@@ -550,6 +591,8 @@ fn render_mupdf(open: &OpenDoc, req: RenderRequest) -> Result<RenderedPage, Engi
     }
     let page = open
         .doc
+        .as_ref()
+        .ok_or(EngineError::InvalidHandle)?
         .load_page(req.page as i32)
         .map_err(|e| EngineError::RenderFailed(e.to_string()))?;
     let bounds = page
@@ -663,8 +706,13 @@ fn extract_links(open: &OpenDoc, page_idx: usize) -> Result<Vec<LinkInfo>, Engin
     if page_idx >= open.meta.page_count {
         return Err(EngineError::PageOutOfBounds(page_idx));
     }
+    if open.doc.is_none() {
+        return Ok(Vec::new());
+    }
     let page = open
         .doc
+        .as_ref()
+        .ok_or(EngineError::InvalidHandle)?
         .load_page(page_idx as i32)
         .map_err(|e| EngineError::RenderFailed(e.to_string()))?;
     let links = page
@@ -702,8 +750,13 @@ fn search_mupdf_page(
     if page_idx >= open.meta.page_count {
         return Err(EngineError::PageOutOfBounds(page_idx));
     }
+    if open.doc.is_none() {
+        return Ok(Vec::new());
+    }
     let page = open
         .doc
+        .as_ref()
+        .ok_or(EngineError::InvalidHandle)?
         .load_page(page_idx as i32)
         .map_err(|e| EngineError::RenderFailed(e.to_string()))?;
     let quads = page
@@ -732,8 +785,13 @@ fn extract_image_regions(open: &OpenDoc, page_idx: usize) -> Result<Vec<PageBox>
     if page_idx >= open.meta.page_count {
         return Err(EngineError::PageOutOfBounds(page_idx));
     }
+    if open.doc.is_none() {
+        return Ok(Vec::new());
+    }
     let page = open
         .doc
+        .as_ref()
+        .ok_or(EngineError::InvalidHandle)?
         .load_page(page_idx as i32)
         .map_err(|e| EngineError::RenderFailed(e.to_string()))?;
     let stext = page
@@ -1196,8 +1254,8 @@ mod tests {
     #[test]
     fn engine_supports_every_registered_extension() {
         use sumatrust_core::formats::SUPPORTED_EXTENSIONS;
-        assert_eq!(SUPPORTED_EXTENSIONS.len(), 18);
-        for ext in ["html", "htm", "xhtml", "mht", "mhtm", "mhtml", "chm", "txt", "oxps", "xps", "pdf", "epub", "cbz", "fb2", "mobi", "prc", "azw", "cbr"] {
+        assert_eq!(SUPPORTED_EXTENSIONS.len(), 22);
+        for ext in ["html", "htm", "xhtml", "mht", "mhtm", "mhtml", "chm", "txt", "oxps", "xps", "pdf", "epub", "cbz", "fb2", "mobi", "prc", "azw", "cbr", "svg", "svgz", "wmf", "emf"] {
             assert!(SUPPORTED_EXTENSIONS.contains(&ext), "{ext}");
         }
     }
@@ -1494,6 +1552,267 @@ mod tests {
         engine.set_reflow_fonts(base);
         for p in [fa, en, txt] {
             let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod vector_tests {
+    use super::*;
+    use crate::mupdf_engine::MuPdfEngine;
+    use crate::{DocEngine, RenderRequest};
+    use std::path::PathBuf;
+    use sumatrust_core::model::{RenderMode, Rotation};
+
+    const PERSIAN_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e5bb8"/><stop offset="1" stop-color="#0b2a5b"/></linearGradient></defs>
+  <rect x="5" y="5" width="390" height="190" rx="12" fill="url(#g)"/>
+  <circle cx="60" cy="100" r="40" fill="#f5b400" stroke="#ffffff" stroke-width="3"/>
+  <g transform="translate(120,0)"><use href="#dot"/></g>
+  <rect id="dot" x="0" y="150" width="30" height="30" fill="#ffffff"/>
+  <text x="250" y="80" text-anchor="middle" font-size="28" font-weight="bold" fill="#ffffff">سلام دنیا</text>
+  <text x="250" y="125" text-anchor="middle" font-size="20" fill="#ffffff">می‌شود و شرط‌ها</text>
+  <text x="250" y="165" text-anchor="middle" font-size="18" fill="#ffe08a">Vector SVG 123</text>
+</svg>"##;
+
+    fn temp_file(name: &str, data: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sumatrust-vector-tests-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, data).unwrap();
+        p
+    }
+
+    fn render(engine: &MuPdfEngine, h: crate::DocHandle, scale: f64, rotation: Rotation, mode: RenderMode) -> RenderedPage {
+        engine
+            .render_page(h, RenderRequest { page: 0, scale, rotation, mode, generation: 0 })
+            .expect("render")
+    }
+
+    fn non_white(p: &RenderedPage) -> usize {
+        p.bgra.chunks_exact(4).filter(|px| px[0] < 240 || px[1] < 240 || px[2] < 240).count()
+    }
+
+    fn colored(p: &RenderedPage) -> usize {
+        p.bgra
+            .chunks_exact(4)
+            .filter(|px| {
+                let (b, g, r) = (px[0] as i32, px[1] as i32, px[2] as i32);
+                (r - b).abs() > 40 || (r - g).abs() > 40
+            })
+            .count()
+    }
+
+    fn check_svg(name: &str, data: &[u8]) -> (RenderedPage, RenderedPage) {
+        let path = temp_file(name, data);
+        let engine = MuPdfEngine::new();
+        let (h, meta) = engine.open(&path, None).expect("open svg");
+        assert_eq!(meta.page_count, 1, "{name}: one page");
+        let size = engine.page_size(h, 0).unwrap();
+        let ratio = size.width / size.height;
+        assert!((ratio - 2.0).abs() < 0.02, "{name}: aspect ratio {ratio} size {size:?}");
+        let one = render(&engine, h, 1.0, Rotation::Deg0, RenderMode::Original);
+        let two = render(&engine, h, 2.0, Rotation::Deg0, RenderMode::Original);
+        let half = render(&engine, h, 0.5, Rotation::Deg0, RenderMode::Original);
+        let three = render(&engine, h, 3.0, Rotation::Deg0, RenderMode::Original);
+        assert!((one.width as f64 - size.width).abs() <= 1.5, "{name}: 1x width {} vs {}", one.width, size.width);
+        assert!((two.width as f64 - 2.0 * one.width as f64).abs() <= 2.0, "{name}: 2x width");
+        assert!((three.width as f64 - 3.0 * one.width as f64).abs() <= 3.0, "{name}: 3x width");
+        assert!((half.width as f64 * 2.0 - one.width as f64).abs() <= 2.0, "{name}: 0.5x width");
+        assert!(non_white(&one) > (one.width * one.height) as usize / 4, "{name}: blank render");
+        assert!(non_white(&two) > (two.width * two.height) as usize / 4, "{name}: blank 2x render");
+        // Persian text was converted to paths: white glyph pixels inside the blue area.
+        let white_inside = one
+            .bgra
+            .chunks_exact(4)
+            .filter(|px| px[0] > 245 && px[1] > 245 && px[2] > 245)
+            .count();
+        assert!(white_inside > 50, "{name}: expected white text/shape pixels, got {white_inside}");
+        let rot = render(&engine, h, 1.0, Rotation::Deg90, RenderMode::Original);
+        assert_eq!((rot.width, rot.height), (one.height, one.width), "{name}: rotation swaps size");
+        let dark = render(&engine, h, 1.0, Rotation::Deg0, RenderMode::Dark);
+        let sepia = render(&engine, h, 1.0, Rotation::Deg0, RenderMode::Sepia);
+        assert_ne!(dark.bgra, one.bgra, "{name}: dark mode changes pixels");
+        assert_ne!(sepia.bgra, one.bgra, "{name}: sepia mode changes pixels");
+        // Dark mode inverts the blue background to a dark tone? Inverted blue is yellowish; just
+        // check the corner pixel differs from original.
+        engine.close(h);
+        let _ = std::fs::remove_file(&path);
+        (one, two)
+    }
+
+    #[test]
+    fn standalone_svg_opens_and_renders_crisply() {
+        check_svg("persian.svg", PERSIAN_SVG.as_bytes());
+    }
+
+    #[test]
+    fn standalone_svg_utf16_opens() {
+        let mut data = vec![0xFF, 0xFE];
+        for u in PERSIAN_SVG.encode_utf16() {
+            data.extend_from_slice(&u.to_le_bytes());
+        }
+        check_svg("persian-utf16.svg", &data);
+    }
+
+    #[test]
+    fn svgz_opens_identically_to_svg() {
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(PERSIAN_SVG.as_bytes()).unwrap();
+        let data = gz.finish().unwrap();
+        let (svgz_one, _) = check_svg("persian.svgz", &data);
+        let (svg_one, _) = check_svg("persian-ref.svg", PERSIAN_SVG.as_bytes());
+        assert_eq!((svgz_one.width, svgz_one.height), (svg_one.width, svg_one.height));
+        // Pixel-exact equality is not asserted: other tests change the global font override settings concurrently.
+    }
+
+    #[test]
+    fn invalid_svg_fails_cleanly() {
+        let path = temp_file("broken.svg", b"this is not svg");
+        let engine = MuPdfEngine::new();
+        assert!(engine.open(&path, None).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(windows)]
+    mod metafiles {
+        use super::*;
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Gdi::*;
+        use windows::core::{HSTRING, PCWSTR};
+
+        fn draw_shapes(hdc: HDC) {
+            unsafe {
+                let blue = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00B85B1E));
+                let old = SelectObject(hdc, blue.into());
+                let _ = Rectangle(hdc, 20, 20, 380, 180);
+                SelectObject(hdc, old);
+                let yellow = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x0000B4F5));
+                let old = SelectObject(hdc, yellow.into());
+                let _ = Ellipse(hdc, 40, 50, 140, 150);
+                SelectObject(hdc, old);
+                let _ = MoveToEx(hdc, 160, 160, None);
+                let _ = LineTo(hdc, 370, 40);
+                let font = CreateFontW(-36, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, 0, &HSTRING::from("Segoe UI"));
+                let old = SelectObject(hdc, font.into());
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(hdc, windows::Win32::Foundation::COLORREF(0x00FFFFFF));
+                let text: Vec<u16> = "Metafile".encode_utf16().collect();
+                let _ = TextOutW(hdc, 160, 80, &text);
+                SelectObject(hdc, old);
+                let _ = DeleteObject(font.into());
+                let _ = DeleteObject(blue.into());
+                let _ = DeleteObject(yellow.into());
+            }
+        }
+
+        pub fn make_emf() -> Vec<u8> {
+            unsafe {
+                // Frame in 0.01 mm: 400 x 200 units of the reference DC mapped by the frame.
+                let frame = RECT { left: 0, top: 0, right: 10600, bottom: 5300 };
+                let hdc = CreateEnhMetaFileW(None, PCWSTR::null(), Some(&frame), PCWSTR::null());
+                assert!(!hdc.is_invalid());
+                draw_shapes(hdc);
+                let hemf = CloseEnhMetaFile(hdc);
+                let n = GetEnhMetaFileBits(hemf, None);
+                let mut buf = vec![0u8; n as usize];
+                GetEnhMetaFileBits(hemf, Some(&mut buf));
+                let _ = DeleteEnhMetaFile(Some(hemf));
+                buf
+            }
+        }
+
+        pub fn make_wmf(placeable: bool) -> Vec<u8> {
+            unsafe {
+                let hdc = CreateMetaFileW(PCWSTR::null());
+                assert!(!hdc.is_invalid());
+                SetMapMode(hdc, MM_ANISOTROPIC);
+                let _ = SetWindowOrgEx(hdc, 0, 0, None);
+                let _ = SetWindowExtEx(hdc, 400, 200, None);
+                draw_shapes(hdc);
+                let hwmf = CloseMetaFile(hdc);
+                let n = GetMetaFileBitsEx(hwmf, 0, None);
+                let mut buf = vec![0u8; n as usize];
+                GetMetaFileBitsEx(hwmf, n, Some(buf.as_mut_ptr() as *mut _));
+                let _ = DeleteMetaFile(hwmf);
+                if !placeable {
+                    return buf;
+                }
+                let mut out = Vec::new();
+                out.extend_from_slice(&0x9AC6CDD7u32.to_le_bytes());
+                out.extend_from_slice(&0u16.to_le_bytes());
+                for v in [0i16, 0, 400, 200] {
+                    out.extend_from_slice(&v.to_le_bytes());
+                }
+                out.extend_from_slice(&96u16.to_le_bytes()); // units per inch
+                out.extend_from_slice(&0u32.to_le_bytes());
+                let mut checksum = 0u16;
+                for w in out.chunks_exact(2) {
+                    checksum ^= u16::from_le_bytes([w[0], w[1]]);
+                }
+                out.extend_from_slice(&checksum.to_le_bytes());
+                out.extend_from_slice(&buf);
+                out
+            }
+        }
+
+        fn check_metafile(name: &str, data: &[u8]) -> RenderedPage {
+            let path = temp_file(name, data);
+            let engine = MuPdfEngine::new();
+            let (h, meta) = engine.open(&path, None).unwrap_or_else(|e| panic!("{name}: open failed {e:?}"));
+            assert_eq!(meta.page_count, 1);
+            let size = engine.page_size(h, 0).unwrap();
+            assert!(size.width > 0.0 && size.height > 0.0, "{name}: size {size:?}");
+            let ratio = size.width / size.height;
+            assert!((ratio - 2.0).abs() < 0.1, "{name}: aspect ratio {ratio} size {size:?}");
+            let one = render(&engine, h, 1.0, Rotation::Deg0, RenderMode::Original);
+            let two = render(&engine, h, 2.0, Rotation::Deg0, RenderMode::Original);
+            assert!((two.width as f64 - 2.0 * one.width as f64).abs() <= 2.0, "{name}: 2x scales");
+            assert!((two.height as f64 - 2.0 * one.height as f64).abs() <= 2.0, "{name}: 2x scales");
+            let nw = non_white(&one);
+            assert!(nw > (one.width * one.height) as usize / 5, "{name}: blank render ({nw})");
+            assert!(colored(&one) > 100, "{name}: expected colored shapes");
+            assert!(colored(&two) > 400, "{name}: expected colored shapes at 2x");
+            let rot = render(&engine, h, 1.0, Rotation::Deg90, RenderMode::Original);
+            assert_eq!((rot.width, rot.height), (one.height, one.width), "{name}: rotation swaps size");
+            assert!(colored(&rot) > 100, "{name}: rotated render blank");
+            let dark = render(&engine, h, 1.0, Rotation::Deg0, RenderMode::Dark);
+            assert_ne!(dark.bgra, one.bgra, "{name}: dark mode");
+            // Background (corner) is white in Original and dark in Dark mode.
+            let corner = &one.bgra[0..3];
+            assert!(corner.iter().all(|&c| c > 240), "{name}: white background, got {corner:?}");
+            let dcorner = &dark.bgra[0..3];
+            assert!(dcorner.iter().all(|&c| c < 80), "{name}: dark background, got {dcorner:?}");
+            assert!(engine.outline(h).unwrap().is_empty());
+            assert!(engine.search_page(h, 0, "x").unwrap().is_empty());
+            engine.close(h);
+            let _ = std::fs::remove_file(&path);
+            one
+        }
+
+        #[test]
+        fn emf_opens_and_renders_as_vector() {
+            check_metafile("shapes.emf", &make_emf());
+        }
+
+        #[test]
+        fn placeable_wmf_opens_and_renders_as_vector() {
+            check_metafile("shapes-placeable.wmf", &make_wmf(true));
+        }
+
+        #[test]
+        fn standard_wmf_opens_and_renders_as_vector() {
+            check_metafile("shapes-standard.wmf", &make_wmf(false));
+        }
+
+        #[test]
+        fn invalid_metafile_fails_cleanly() {
+            let path = temp_file("broken.emf", b"not a metafile at all");
+            let engine = MuPdfEngine::new();
+            assert!(engine.open(&path, None).is_err());
+            let _ = std::fs::remove_file(&path);
         }
     }
 }
