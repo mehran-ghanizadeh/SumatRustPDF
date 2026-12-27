@@ -10,7 +10,7 @@
 | E-books and XPS | `.epub`, `.fb2`, `.fb2z` / `.fb2.zip`, `.cbz`, `.cbr`, `.mobi`, `.prc`, `.azw`, `.azw3`, `.xps`, `.oxps` |
 | Web pages | `.html`, `.htm`, `.xhtml`, `.mhtml`, `.mhtm`, `.mht` |
 | Compiled HTML Help | `.chm` |
-| Plain text | `.txt` |
+| Plain text | `.txt`, `.txt.gz`, `.txt.bz2`, `.txt.xz`, `.txt.zst` |
 | Markdown | `.md`, `.markdown`, `.mkd` |
 | Vector graphics | `.svg`, `.svgz`, `.wmf`, `.emf` |
 
@@ -20,6 +20,7 @@
 - **Compressed FictionBook** (`.fb2z`, `.fb2.zip`): the `.fb2` inside the ZIP archive is extracted and opened with the native FB2 handler. Plain `.zip` files are not treated as documents.
 - **DRM-free Kindle KF8** (`.azw3`), including standalone KF8 and joint MOBI6+KF8 files: skeletons and fragments are rebuilt, and embedded images, CSS flows, cover, and table of contents are kept. DRM-protected files show a clear error.
 - `.fb2z`, `.fb2.zip` and `.azw3` can be opened from Open, drag-and-drop, and the command line, but are not registered in the per-user (HKCU) file associations.
+- **Compressed plain text** (`.txt.gz`, `.txt.bz2`, `.txt.xz`, `.txt.zst`): decompressed in memory with pure-Rust decoders and shown exactly like `.txt` (same encoding detection, Persian RTL, and font choices). They can be opened from Open, drag-and-drop, and the command line, but are not registered in the per-user (HKCU) file associations, so existing archive associations (7-Zip, WinRAR, ...) are left untouched. Plain `.gz`, `.bz2`, `.xz`, and `.zst` archives are not treated as documents.
 - **CBR comics** (`.cbr`, RAR archives) with pages in natural order (`page2` before `page10`).
 - **Single standalone `.exe`** (about 22 MB) with no third-party DLLs. No administrator rights are required.
 - **Categorized Settings** (Appearance, Fonts, System) with theme, accent, page color, and file-association controls.

@@ -394,6 +394,10 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
     if ext == "zip" && sumatrust_core::formats::is_fb2_zip_name(path) {
         ext = "fb2z".to_string();
     }
+    // Compound suffixes .txt.gz / .txt.bz2 / .txt.xz / .txt.zst (plain archives are not documents).
+    if sumatrust_core::formats::is_compressed_txt_name(path).is_some() {
+        ext = "compressed-txt".to_string();
+    }
     #[cfg(windows)]
     if matches!(ext.as_str(), "wmf" | "emf") {
         let bytes = std::fs::read(path).map_err(|e| EngineError::OpenFailed(format!("cannot read metafile: {e}")))?;
@@ -427,6 +431,12 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         "txt" => {
             let bytes = std::fs::read(path).map_err(|e| fail(format!("cannot read text file: {e}")))?;
             let (dir, html) = crate::formats::txt::stage_txt(&bytes).map_err(fail)?;
+            crate::formats::html_fix::preprocess_file_in_place(&html);
+            let doc = open_staged_path(&html)?;
+            (doc, Some(dir), 10.5)
+        }
+        "compressed-txt" => {
+            let (dir, html) = crate::formats::txt::stage_compressed_txt(path).map_err(fail)?;
             crate::formats::html_fix::preprocess_file_in_place(&html);
             let doc = open_staged_path(&html)?;
             (doc, Some(dir), 10.5)
@@ -1281,6 +1291,87 @@ mod tests {
         assert_eq!(SUPPORTED_EXTENSIONS.len(), 27);
         for ext in ["html", "htm", "xhtml", "mht", "mhtm", "mhtml", "chm", "txt", "oxps", "xps", "pdf", "epub", "cbz", "fb2", "mobi", "prc", "azw", "cbr", "svg", "svgz", "wmf", "emf", "md", "markdown", "mkd", "fb2z", "azw3"] {
             assert!(SUPPORTED_EXTENSIONS.contains(&ext), "{ext}");
+        }
+    }
+
+    #[test]
+    fn opens_renders_and_searches_compressed_txt_files() {
+        use crate::formats::txt::tests::compress_sample;
+        use sumatrust_core::formats::CompressedTxtKind;
+        let _guard = STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let engine = MuPdfEngine::new();
+        for (kind, names) in [
+            (CompressedTxtKind::Gzip, ["notes.txt.gz", "NOTES.TXT.GZ"]),
+            (CompressedTxtKind::Bzip2, ["log.txt.bz2", "LOG.TXT.BZ2"]),
+            (CompressedTxtKind::Xz, ["readme.txt.xz", "Readme.TXT.Xz"]),
+            (CompressedTxtKind::Zstd, ["data.txt.zst", "DATA.TXT.ZST"]),
+        ] {
+            let data = compress_sample(kind);
+            for name in names {
+                let path = temp_file(name, &data);
+                let (handle, meta) = engine
+                    .open(&path, None)
+                    .unwrap_or_else(|e| panic!("open {name}: {e:?}"));
+                assert!(meta.page_count >= 1, "{name}: page count >= 1");
+                assert_eq!(meta.title, name);
+                let page = render_ok(&engine, handle, 0);
+                let ink = page
+                    .bgra
+                    .chunks_exact(4)
+                    .filter(|px| px[0] < 200 || px[1] < 200 || px[2] < 200)
+                    .count();
+                assert!(ink > 50, "{name}: render is not blank ({ink})");
+                assert!(
+                    search_all(&engine, handle, meta.page_count, "cztxtneedle") >= 1,
+                    "{name}: English text searchable"
+                );
+                assert!(
+                    search_all(&engine, handle, meta.page_count, "فارسی") >= 1,
+                    "{name}: Persian text searchable"
+                );
+                assert!(
+                    search_all(&engine, handle, meta.page_count, "<tags>") >= 1,
+                    "{name}: escaped angle brackets rendered literally"
+                );
+                engine.close(handle);
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    #[test]
+    fn corrupt_compressed_txt_returns_clean_error() {
+        use crate::formats::txt::tests::compress_sample;
+        use sumatrust_core::formats::CompressedTxtKind;
+        let _guard = STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let engine = MuPdfEngine::new();
+        for (kind, name) in [
+            (CompressedTxtKind::Gzip, "bad.txt.gz"),
+            (CompressedTxtKind::Bzip2, "bad.txt.bz2"),
+            (CompressedTxtKind::Xz, "bad.txt.xz"),
+            (CompressedTxtKind::Zstd, "bad.txt.zst"),
+        ] {
+            let good = compress_sample(kind);
+            for (i, bad) in [
+                b"garbage, not compressed".to_vec(),
+                good[..good.len() / 2].to_vec(),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let path = temp_file(&format!("{i}-{name}"), &bad);
+                match engine.open(&path, None) {
+                    Err(sumatrust_engine_err) => {
+                        let msg = format!("{sumatrust_engine_err:?}");
+                        assert!(msg.contains("decompress"), "{name}: {msg}");
+                    }
+                    Ok((handle, _)) => {
+                        engine.close(handle);
+                        panic!("{name}: corrupt data #{i} unexpectedly opened");
+                    }
+                }
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 

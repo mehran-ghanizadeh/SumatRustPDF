@@ -13,6 +13,9 @@ mail-parser = { version = "1", features = ["full_encoding"] }
 libchm = "0.3"
 encoding_rs = "0.8"
 flate2 = "1"
+bzip2-rs = "0.1.2"
+lzma-rs = "0.3.0"
+ruzstd = "0.9.1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

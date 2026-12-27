@@ -285,6 +285,11 @@ impl SumatRustApp {
                     }
                     // Compound extension: the dialog matches it by the full ".fb2.zip" suffix.
                     dialog = dialog.add_filter("Compressed FictionBook (.fb2.zip)", &["fb2.zip"]);
+                    // Compound extensions, matched by the full suffix; never registered in HKCU.
+                    dialog = dialog.add_filter(
+                        "Compressed Text Files (.txt.gz, .txt.bz2, .txt.xz, .txt.zst)",
+                        &["txt.gz", "txt.bz2", "txt.xz", "txt.zst"],
+                    );
                     dialog.add_filter("All Files", &["*"]).pick_files()
                 })
                 .await;

@@ -48,6 +48,12 @@ mod tests {
         assert!(is_supported_document(Path::new("BOOK.FB2.ZIP")));
         assert!(is_supported_document(Path::new("kindle.azw3")));
         assert!(!is_supported_document(Path::new("archive.zip")));
+        for n in ["notes.txt.gz", "LOG.TXT.BZ2", "readme.txt.xz", "data.TXT.ZST"] {
+            assert!(is_supported_document(Path::new(n)), "{n}");
+        }
+        for n in ["archive.tar.gz", "data.zst", "file.bz2", "pkg.xz", "doc.pdf.gz"] {
+            assert!(!is_supported_document(Path::new(n)), "{n}");
+        }
     }
 
     #[test]
@@ -59,7 +65,10 @@ mod tests {
             sumatrust_core::formats::SUPPORTED_EXTENSIONS.len()
                 - sumatrust_core::formats::REGISTRY_EXCLUDED_EXTENSIONS.len()
         );
-        for e in [".fb2z", ".azw3", ".zip"] {
+        for e in [
+            ".fb2z", ".azw3", ".zip", ".gz", ".bz2", ".xz", ".zst", ".txt.gz", ".txt.bz2",
+            ".txt.xz", ".txt.zst",
+        ] {
             assert!(
                 !dotted.contains(&e.to_string()),
                 "{e} must not be registered in HKCU"

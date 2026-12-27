@@ -54,9 +54,37 @@ pub fn is_fb2_zip_name(path: &std::path::Path) -> bool {
         .is_some_and(|n| n.to_ascii_lowercase().ends_with(".fb2.zip"))
 }
 
-/// Whether `path` has a supported document extension (including compound `.fb2.zip`).
+/// Compression container of a compressed plain-text file (`.txt.gz`, `.txt.bz2`, `.txt.xz`, `.txt.zst`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompressedTxtKind {
+    Gzip,
+    Bzip2,
+    Xz,
+    Zstd,
+}
+
+/// Returns the compression kind when the file name ends with `.txt.gz`, `.txt.bz2`, `.txt.xz`,
+/// or `.txt.zst` (any case). Plain `.gz`, `.bz2`, `.xz`, `.zst` archives return `None`.
+pub fn is_compressed_txt_name(path: &std::path::Path) -> Option<CompressedTxtKind> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.ends_with(".txt.gz") {
+        Some(CompressedTxtKind::Gzip)
+    } else if name.ends_with(".txt.bz2") {
+        Some(CompressedTxtKind::Bzip2)
+    } else if name.ends_with(".txt.xz") {
+        Some(CompressedTxtKind::Xz)
+    } else if name.ends_with(".txt.zst") {
+        Some(CompressedTxtKind::Zstd)
+    } else {
+        None
+    }
+}
+
+/// Whether `path` has a supported document extension (including compound `.fb2.zip` and
+/// compressed text `.txt.gz`, `.txt.bz2`, `.txt.xz`, `.txt.zst`).
 pub fn is_supported_document(path: &std::path::Path) -> bool {
     is_fb2_zip_name(path)
+        || is_compressed_txt_name(path).is_some()
         || extension_of(path).is_some_and(|e| SUPPORTED_EXTENSIONS.contains(&e.as_str()))
 }
 
@@ -128,5 +156,68 @@ mod tests {
         assert!(!dotted.contains(&".azw3".to_string()));
         assert!(!dotted.contains(&".zip".to_string()));
         assert_eq!(dotted_extensions()[0], ".pdf");
+    }
+
+    #[test]
+    fn compressed_txt_names_are_detected_case_insensitively() {
+        assert_eq!(
+            is_compressed_txt_name(Path::new("notes.txt.gz")),
+            Some(CompressedTxtKind::Gzip)
+        );
+        assert_eq!(
+            is_compressed_txt_name(Path::new(r"C:\logs\LOG.TXT.BZ2")),
+            Some(CompressedTxtKind::Bzip2)
+        );
+        assert_eq!(
+            is_compressed_txt_name(Path::new("Readme.Txt.Xz")),
+            Some(CompressedTxtKind::Xz)
+        );
+        assert_eq!(
+            is_compressed_txt_name(Path::new("LOG.TXT.ZST")),
+            Some(CompressedTxtKind::Zstd)
+        );
+        for n in ["archive.tar.gz", "data.zst", "file.bz2", "pkg.xz", "notes.txt", "a.txt.zip"] {
+            assert_eq!(is_compressed_txt_name(Path::new(n)), None, "{n}");
+        }
+    }
+
+    #[test]
+    fn compressed_txt_is_supported_but_never_registered() {
+        for n in [
+            "notes.txt.gz",
+            "NOTES.TXT.GZ",
+            "log.txt.bz2",
+            "Log.TXT.Bz2",
+            "readme.txt.xz",
+            "README.TXT.XZ",
+            "data.txt.zst",
+            r"C:\logs\LOG.TXT.ZST",
+        ] {
+            assert!(is_supported_document(Path::new(n)), "{n} should be supported");
+        }
+        for n in [
+            "archive.tar.gz",
+            "data.zst",
+            "file.bz2",
+            "pkg.xz",
+            "plain.gz",
+            "backup.tar.bz2",
+            "image.xz",
+            "doc.pdf.gz",
+            "book.txt.zip",
+        ] {
+            assert!(!is_supported_document(Path::new(n)), "{n} must not be supported");
+        }
+        for e in ["gz", "bz2", "xz", "zst"] {
+            assert!(!is_supported_extension(e), "{e}");
+        }
+        let dotted = dotted_extensions();
+        assert_eq!(dotted.len(), 25);
+        for e in [".gz", ".bz2", ".xz", ".zst", ".txt.gz", ".txt.bz2", ".txt.xz", ".txt.zst"] {
+            assert!(
+                !dotted.iter().any(|d| d.eq_ignore_ascii_case(e)),
+                "{e} must not be registered in HKCU"
+            );
+        }
     }
 }
