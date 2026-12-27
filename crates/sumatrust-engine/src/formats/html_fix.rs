@@ -2648,9 +2648,15 @@ pub struct SidecarFile {
 
 impl SidecarFile {
     pub fn create_next_to(original: &Path, contents: &[u8]) -> std::io::Result<Self> {
+        let ext = original.extension().and_then(|s| s.to_str()).unwrap_or("html");
+        Self::create_next_to_as(original, contents, ext)
+    }
+
+    /// Like `create_next_to`, but the sidecar gets the given extension (e.g. `html`
+    /// for Markdown sources so MuPDF opens the generated HTML as HTML).
+    pub fn create_next_to_as(original: &Path, contents: &[u8], ext: &str) -> std::io::Result<Self> {
         let dir = original.parent().unwrap_or_else(|| Path::new("."));
         let stem = original.file_stem().and_then(|s| s.to_str()).unwrap_or("document");
-        let ext = original.extension().and_then(|s| s.to_str()).unwrap_or("html");
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())

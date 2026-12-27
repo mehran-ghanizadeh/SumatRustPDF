@@ -31,6 +31,8 @@ struct OpenDoc {
     _staging: Option<crate::formats::StagingDir>,
     /// Preprocessed HTML copy stored next to the original; removed on close.
     _sidecar: Option<crate::formats::html_fix::SidecarFile>,
+    /// Markdown sidecar or staging directory; removed on close.
+    _markdown: Option<crate::formats::markdown::MarkdownStaging>,
 }
 
 enum WorkerCmd {
@@ -404,6 +406,7 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
             metafile: Some(mf),
             _staging: None,
             _sidecar: None,
+            _markdown: None,
             meta: DocumentMeta {
                 path: path.to_path_buf(),
                 title,
@@ -414,6 +417,7 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         });
     }
     let mut sidecar: Option<crate::formats::html_fix::SidecarFile> = None;
+    let mut markdown_staging: Option<crate::formats::markdown::MarkdownStaging> = None;
     let fail = |e: String| EngineError::OpenFailed(e);
 
     let (mut doc, staging, layout_em): (Document, Option<crate::formats::StagingDir>, f32) = match ext.as_str() {
@@ -423,6 +427,12 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
             crate::formats::html_fix::preprocess_file_in_place(&html);
             let doc = open_staged_path(&html)?;
             (doc, Some(dir), 10.5)
+        }
+        "md" | "markdown" | "mkd" => {
+            let (staged_md, html) = crate::formats::markdown::stage_markdown(path).map_err(fail)?;
+            markdown_staging = Some(staged_md);
+            let doc = open_staged_path(&html)?;
+            (doc, None, REFLOW_EM)
         }
         "mht" | "mhtm" | "mhtml" => {
             let bytes = std::fs::read(path).map_err(|e| fail(format!("cannot read MHTML file: {e}")))?;
@@ -561,6 +571,7 @@ fn open_mupdf(path: &Path, password: Option<&str>) -> Result<OpenDoc, EngineErro
         metafile: None,
         _staging: staging,
         _sidecar: sidecar,
+        _markdown: markdown_staging,
         meta: DocumentMeta {
             path: path.to_path_buf(),
             title,
@@ -1254,8 +1265,8 @@ mod tests {
     #[test]
     fn engine_supports_every_registered_extension() {
         use sumatrust_core::formats::SUPPORTED_EXTENSIONS;
-        assert_eq!(SUPPORTED_EXTENSIONS.len(), 22);
-        for ext in ["html", "htm", "xhtml", "mht", "mhtm", "mhtml", "chm", "txt", "oxps", "xps", "pdf", "epub", "cbz", "fb2", "mobi", "prc", "azw", "cbr", "svg", "svgz", "wmf", "emf"] {
+        assert_eq!(SUPPORTED_EXTENSIONS.len(), 25);
+        for ext in ["html", "htm", "xhtml", "mht", "mhtm", "mhtml", "chm", "txt", "oxps", "xps", "pdf", "epub", "cbz", "fb2", "mobi", "prc", "azw", "cbr", "svg", "svgz", "wmf", "emf", "md", "markdown", "mkd"] {
             assert!(SUPPORTED_EXTENSIONS.contains(&ext), "{ext}");
         }
     }
@@ -1384,6 +1395,7 @@ mod tests {
 
     #[test]
     fn persian_html_renders_visible_glyphs() {
+        let _font_guard = FONT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let html = "<!DOCTYPE html><html lang=\"fa\" dir=\"rtl\"><head><meta charset=\"utf-8\"><style>body{font-family:\"Vazirmatn\",\"IRANSans\",\"Segoe UI\",Tahoma,sans-serif;font-size:28px;color:#000;background:#fff}</style></head><body><p>سلام دنیا فارسی</p></body></html>";
         let path = temp_file("persian-glyphs.html", html.as_bytes());
         let engine = MuPdfEngine::new();
@@ -1408,6 +1420,7 @@ mod tests {
 
     #[test]
     fn both_font_overrides_render() {
+        let _font_guard = FONT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body{font-size:32px;background:#fff;color:#000}</style></head><body><p>Latin Sample WWW iii</p><p dir=\"rtl\">سلام دنیا فارسی</p></body></html>";
         let path = temp_file("both-fonts.html", html.as_bytes());
         let engine = MuPdfEngine::new();
@@ -1450,6 +1463,7 @@ mod tests {
 
     #[test]
     fn font_overrides_change_rendered_html_and_disabling_reverts() {
+        let _font_guard = FONT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let guide = std::env::var_os("SUMATRUST_GUIDE_HTML").map(PathBuf::from).unwrap_or_default();
         let owned;
         let path: &Path = if guide.exists() {
@@ -1551,6 +1565,161 @@ mod tests {
 
         engine.set_reflow_fonts(base);
         for p in [fa, en, txt] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    // ---- Markdown (.md, .markdown, .mkd) ----
+    const MD_ENGLISH: &str = "# Markdown Guide\n\nIntro paragraph with **bold**, *italic*, ~~struck~~ text and a [link](https://example.com). mdneedleen\n\n## Features\n\n| Feature | Status |\n| --- | :---: |\n| Tables | yes |\n| Task lists | yes |\n\n### Tasks\n\n- [x] Parse CommonMark\n- [ ] Ship it\n\n> A blockquote with some quoted text.\n\n```rust\nfn main() {\n    println!(\"hello\");\n}\n```\n\n#### Details\n\n1. First\n2. Second\n";
+
+    const MD_PERSIAN: &str = "# راهنمای Markdown فارسی\n\nاین یک سند فارسی است که با موتور Rust و رابط GPUI نمایش داده می‌شود. mdneedlefa\n\n## فهرست کارها\n\n- مورد اول\n- مورد دوم با واژه Rust\n- مورد سوم\n\n## مراحل\n\n1. گام نخست\n2. گام دوم\n\n| ستون | توضیح |\n| --- | --- |\n| نام | شرح فارسی |\n| زبان | Rust |\n\n> نقل قول فارسی\n\n```rust\nfn main() {}\n```\n";
+
+    fn md_outline_titles(engine: &MuPdfEngine, handle: DocHandle) -> Vec<String> {
+        fn walk(items: &[OutlineItem], out: &mut Vec<String>) {
+            for i in items {
+                out.push(i.title.clone());
+                walk(&i.children, out);
+            }
+        }
+        let outline = engine.outline(handle).expect("outline");
+        let mut titles = Vec::new();
+        walk(&outline, &mut titles);
+        titles
+    }
+
+    fn wait_sidecars_gone(dir: &Path, stem: &str) -> Vec<String> {
+        // close() is asynchronous: the worker drops the document (and its sidecar) shortly after.
+        for _ in 0..100 {
+            if sidecar_files(dir, stem).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        sidecar_files(dir, stem)
+    }
+
+    fn sidecar_files(dir: &Path, stem: &str) -> Vec<String> {
+        let prefix = format!(".{stem}.sumatrust-");
+        std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .filter(|n| n.starts_with(&prefix))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn opens_renders_english_gfm_markdown_with_heading_outline() {
+        let _guard = STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let engine = MuPdfEngine::new();
+        for name in ["guide.md", "guide.markdown", "guide.mkd"] {
+            let path = temp_file(name, MD_ENGLISH.as_bytes());
+            let dir = path.parent().unwrap().to_path_buf();
+            let (handle, meta) = engine.open(&path, None).unwrap_or_else(|e| panic!("open {name}: {e}"));
+            assert!(meta.page_count >= 1, "{name}");
+            assert!(meta.is_reflowable, "{name} should be reflowable");
+            let page = render_ok(&engine, handle, 0);
+            assert!(dark_pixels(&page) > 300, "{name} render should not be blank");
+            assert!(search_all(&engine, handle, meta.page_count, "mdneedleen") >= 1, "{name} searchable");
+            assert!(search_all(&engine, handle, meta.page_count, "Tables") >= 1, "{name} table text");
+            assert_eq!(search_all(&engine, handle, meta.page_count, "**bold**"), 0, "{name} markup consumed");
+            let titles = md_outline_titles(&engine, handle);
+            for h in ["Markdown Guide", "Features", "Tasks", "Details"] {
+                assert!(titles.iter().any(|t| t.contains(h)), "{name} outline missing {h}: {titles:?}");
+            }
+            assert!(!sidecar_files(&dir, "guide").is_empty(), "{name} sidecar staged next to the source");
+            engine.close(handle);
+            assert!(wait_sidecars_gone(&dir, "guide").is_empty(), "{name} sidecar removed on close: {:?}", sidecar_files(&dir, "guide"));
+            let leftovers: Vec<String> = sidecar_files(&dir, "guide");
+            assert!(leftovers.iter().all(|n| !n.ends_with(".md") && !n.ends_with(".markdown") && !n.ends_with(".mkd")), "sidecar must be .html");
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    #[test]
+    fn markdown_relative_images_load_from_the_source_folder() {
+        let _guard = STAGING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("sumatrust-md-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pic.png"), solid_png(120, 60, [220, 20, 20])).unwrap();
+        let path = dir.join("with-image.md");
+        std::fs::write(&path, b"# Image\n\n![red](pic.png)\n").unwrap();
+        let engine = MuPdfEngine::new();
+        let (handle, meta) = engine.open(&path, None).expect("open md with image");
+        assert!(meta.page_count >= 1);
+        let page = render_ok(&engine, handle, 0);
+        let red = page
+            .bgra
+            .chunks_exact(4)
+            .filter(|px| px[2] > 180 && px[1] < 60 && px[0] < 60)
+            .count();
+        assert!(red > 1000, "relative image should be painted, red pixels = {red}");
+        let regions = engine.image_regions(handle, 0).unwrap_or_default();
+        assert!(!regions.is_empty(), "image region detected");
+        engine.close(handle);
+        assert!(wait_sidecars_gone(&dir, "with-image").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opens_persian_rtl_markdown_and_font_overrides_stay_independent() {
+        use sumatrust_core::fonts::*;
+        let _guard = FONT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (html, rtl) = crate::formats::markdown::markdown_to_html(MD_PERSIAN);
+        assert!(rtl, "Persian Markdown should be detected as RTL");
+        assert!(html.contains("<html lang=\"fa\" dir=\"rtl\">"));
+        let fixed = crate::formats::html_fix::preprocess_html(&html).unwrap_or(html);
+        assert!(fixed.contains("sr-fa"), "Persian runs marked for the Persian font");
+
+        let engine = MuPdfEngine::new();
+        let base = ReflowFontSettings::default();
+        engine.set_reflow_fonts(base);
+        for name in ["fa.md", "fa.markdown", "fa.mkd"] {
+            let path = temp_file(name, MD_PERSIAN.as_bytes());
+            let (handle, meta) = engine.open(&path, None).unwrap_or_else(|e| panic!("open {name}: {e}"));
+            assert!(meta.page_count >= 1);
+            let page = render_ok(&engine, handle, 0);
+            assert!(dark_pixels(&page) > 300, "{name} render should not be blank");
+            assert!(search_all(&engine, handle, meta.page_count, "mdneedlefa") >= 1, "{name}");
+            let titles = md_outline_titles(&engine, handle);
+            assert!(titles.iter().any(|t| t.contains("راهنمای")), "{name} Persian outline: {titles:?}");
+            engine.close(handle);
+            let _ = std::fs::remove_file(&path);
+        }
+
+        // Persian-only sample and English-only sample from the same Markdown source style.
+        let fa = temp_file("md-indep-fa.md", "# فارسی\n\nمی‌شود شرط‌ها صفحه‌ی سلام دنیا فارسی کتاب\n".as_bytes());
+        let en = temp_file("md-indep-en.md", "# English\n\nLatin Sample WWW iii minimum\n".as_bytes());
+        let both = |pf: PersianFont, ef: EnglishFont| ReflowFontSettings {
+            override_persian_font: true,
+            persian_font: pf,
+            override_english_font: true,
+            english_font: ef,
+        };
+        let hash = |p: &RenderedPage| pixel_hash(std::slice::from_ref(p));
+        let fa_vazir_segoe = hash(&render_with(&engine, &fa, both(PersianFont::Vazirmatn, EnglishFont::SegoeUI)));
+        let fa_gandom_segoe = hash(&render_with(&engine, &fa, both(PersianFont::Gandom, EnglishFont::SegoeUI)));
+        let fa_gandom_consolas = hash(&render_with(&engine, &fa, both(PersianFont::Gandom, EnglishFont::Consolas)));
+        assert_ne!(fa_vazir_segoe, fa_gandom_segoe, "Markdown: changing the Persian font must change Persian text");
+        assert_eq!(fa_gandom_segoe, fa_gandom_consolas, "Markdown: changing the English font must not change Persian text");
+        let en_gandom_segoe = hash(&render_with(&engine, &en, both(PersianFont::Gandom, EnglishFont::SegoeUI)));
+        let en_gandom_consolas = hash(&render_with(&engine, &en, both(PersianFont::Gandom, EnglishFont::Consolas)));
+        let en_sahel_consolas = hash(&render_with(&engine, &en, both(PersianFont::Sahel, EnglishFont::Consolas)));
+        assert_ne!(en_gandom_segoe, en_gandom_consolas, "Markdown: changing the English font must change English text");
+        assert_eq!(en_gandom_consolas, en_sahel_consolas, "Markdown: changing the Persian font must not change English text");
+
+        // Mixed document: both overrides change the rendering.
+        let mixed = temp_file("md-indep-mixed.md", MD_PERSIAN.as_bytes());
+        let m_default = hash(&render_with(&engine, &mixed, base));
+        let m_both = hash(&render_with(&engine, &mixed, both(PersianFont::Gandom, EnglishFont::Consolas)));
+        let m_both2 = hash(&render_with(&engine, &mixed, both(PersianFont::Sahel, EnglishFont::Georgia)));
+        assert_ne!(m_default, m_both, "Markdown: overrides must change the mixed rendering");
+        assert_ne!(m_both, m_both2, "Markdown: different override fonts must render differently");
+
+        engine.set_reflow_fonts(base);
+        for p in [fa, en, mixed] {
             let _ = std::fs::remove_file(p);
         }
     }

@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 
 [dependencies]
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 sumatrust-core = { workspace = true }
 mupdf = { workspace = true }
 thiserror = { workspace = true }

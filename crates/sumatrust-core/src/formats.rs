@@ -2,13 +2,14 @@
 //! Reused by the file picker, drag-and-drop, HKCU file associations, jump list, and engine dispatch.
 
 /// All supported extensions, lowercase, without a leading dot.
-pub const SUPPORTED_EXTENSIONS: [&str; 22] = [
+pub const SUPPORTED_EXTENSIONS: [&str; 25] = [
     "pdf", "epub", "xps", "oxps", "cbz", "fb2", "html", "htm", "xhtml", "mhtm", "mhtml", "mht",
-    "chm", "txt", "mobi", "prc", "azw", "cbr", "svg", "svgz", "wmf", "emf",
+    "chm", "txt", "mobi", "prc", "azw", "cbr", "svg", "svgz", "wmf", "emf", "md", "markdown",
+    "mkd",
 ];
 
 /// Logical groups used by the file picker.
-pub const FORMAT_GROUPS: [(&str, &[&str]); 6] = [
+pub const FORMAT_GROUPS: [(&str, &[&str]); 7] = [
     ("PDF Documents", &["pdf"]),
     ("E-books and XPS", &["epub", "fb2", "cbz", "cbr", "mobi", "prc", "azw", "xps", "oxps"]),
     (
@@ -17,6 +18,7 @@ pub const FORMAT_GROUPS: [(&str, &[&str]); 6] = [
     ),
     ("Compiled HTML Help (CHM)", &["chm"]),
     ("Text Files", &["txt"]),
+    ("Markdown Documents", &["md", "markdown", "mkd"]),
     ("Vector Graphics (SVG / WMF / EMF)", &["svg", "svgz", "wmf", "emf"]),
 ];
 
@@ -59,7 +61,7 @@ mod tests {
 
     #[test]
     fn registry_contains_all_fourteen_extensions() {
-        assert_eq!(SUPPORTED_EXTENSIONS.len(), 22);
+        assert_eq!(SUPPORTED_EXTENSIONS.len(), 25);
         for e in [
             "pdf", "epub", "xps", "oxps", "cbz", "fb2", "html", "htm", "xhtml", "mhtm", "mhtml",
             "mht", "chm", "txt", "svg", "svgz", "wmf", "emf",
@@ -82,6 +84,9 @@ mod tests {
         assert!(is_supported_document(Path::new("page.XHTML")));
         assert!(is_supported_document(Path::new("archive.mht")));
         assert!(is_supported_document(Path::new("notes.txt")));
+        assert!(is_supported_document(Path::new("README.MD")));
+        assert!(is_supported_document(Path::new("guide.markdown")));
+        assert!(is_supported_document(Path::new("notes.mkd")));
         assert!(!is_supported_document(Path::new("image.png")));
         assert_eq!(dotted_extensions()[0], ".pdf");
     }
