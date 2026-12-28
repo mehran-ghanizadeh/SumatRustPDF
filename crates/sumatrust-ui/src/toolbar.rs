@@ -462,7 +462,8 @@ impl SumatRustApp {
             .py(spx(4.0, z))
             .flex()
             .flex_wrap()
-            .items_center()
+            // Top-align rows so the right-side Contents/Thumbnails/Hide group stays on row 1 when the toolbar wraps.
+            .items_start()
             .justify_between()
             .gap_x(spx(4.0, z))
             .gap_y(spx(4.0, z))

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Id="SumatRustPDF.Vsix.6a19c5d1-dfcc-4fcb-9e35-001ebe509d5d" Version="0.5.4" Language="en-US" Publisher="m.ghanizadeh" />
+    <Identity Id="SumatRustPDF.Vsix.6a19c5d1-dfcc-4fcb-9e35-001ebe509d5d" Version="0.5.5" Language="en-US" Publisher="m.ghanizadeh" />
     <DisplayName>SumatRustPDF</DisplayName>
     <Description xml:space="preserve">SumatRustPDF (Rust + GPUI + MuPDF document reader with live Visual Studio theme sync) as a dockable Visual Studio tool window.</Description>
     <Icon>Resources\sumatrustpdf-128.png</Icon>
