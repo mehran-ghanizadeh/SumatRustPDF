@@ -24,6 +24,7 @@
 - **CBR comics** (`.cbr`, RAR archives) with pages in natural order (`page2` before `page10`).
 - **Single standalone `.exe`** (about 22 MB) with no third-party DLLs. No administrator rights are required.
 - **Categorized Settings** (Appearance, Fonts, System) with theme, accent, page color, and file-association controls.
+- **UI Zoom** (Appearance, 50% to 200% in 5% steps, with presets) scales the interface chrome in both the standalone app and the Visual Studio extension. Document page zoom is independent, and each mode stores its own UI Zoom.
 - **Embedded Persian fonts** (Vazirmatn, Sahel, Estedad, Gandom) so Persian/Arabic text renders in the UI and in reflowable documents (HTML, EPUB, CHM, MOBI, MHTML, FB2, TXT, Markdown). Optional Persian and English font overrides apply only to those reflowable formats.
 - **Dark and Light app themes**, plus **14 accent colors** that adapt to the active theme (lighter on Dark, darker on Light).
 - **5 page color modes**: Original, Light, Dark (keeps image colors), Sepia, and Calculator.

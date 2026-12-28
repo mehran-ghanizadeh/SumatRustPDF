@@ -1,8 +1,9 @@
+use crate::spx;
 use crate::app::SumatRustApp;
 use crate::icons;
 use crate::tabs::SidebarMode;
 use gpui::Hsla;
-use gpui::{deferred, div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window};
+use gpui::{deferred, div, prelude::*, AnyElement, Context, MouseButton, SharedString, Window};
 use sumatrust_core::model::{ViewMode, ZoomMode};
 
 impl SumatRustApp {
@@ -31,14 +32,15 @@ impl SumatRustApp {
         };
 
         let sidebar_mode = self.sidebar_mode;
+        let z = self.ui_zoom();
         let page_editing = self.page_jump_editing;
         let (jump_before, jump_after) = self.page_jump_input.display_parts(false);
 
         let sep = || {
             div()
-                .w(px(1.0))
-                .h(px(18.0))
-                .mx(px(4.0))
+                .w(spx(1.0, z))
+                .h(spx(18.0, z))
+                .mx(spx(4.0, z))
                 .bg(t.hairline)
         };
 
@@ -46,20 +48,20 @@ impl SumatRustApp {
             let color: Hsla = if enabled { t.chrome_fg } else { t.muted_fg };
             div()
                 .id(id)
-                .h(px(26.0))
-                .pl(px(7.0))
-                .pr(px(9.0))
-                .rounded(px(4.0))
+                .h(spx(26.0, z))
+                .pl(spx(7.0, z))
+                .pr(spx(9.0, z))
+                .rounded(spx(4.0, z))
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(6.0))
+                .gap(spx(6.0, z))
                 .text_xs()
                 .text_color(color)
                 .when(enabled, |el| {
                     el.cursor_pointer().hover(move |s| s.bg(t.hover_bg))
                 })
-                .child(icons::icon(ic, px(16.0), color))
+                .child(icons::icon(ic, spx(16.0, z), color))
                 .child(label)
         };
 
@@ -67,25 +69,25 @@ impl SumatRustApp {
             let color: Hsla = if enabled { t.chrome_fg } else { t.muted_fg };
             div()
                 .id(id)
-                .w(px(28.0))
-                .h(px(26.0))
-                .rounded(px(4.0))
+                .w(spx(28.0, z))
+                .h(spx(26.0, z))
+                .rounded(spx(4.0, z))
                 .flex()
                 .items_center()
                 .justify_center()
                 .when(enabled, |el| {
                     el.cursor_pointer().hover(move |s| s.bg(t.hover_bg))
                 })
-                .child(icons::icon(ic, px(17.0), color))
+                .child(icons::icon(ic, spx(17.0, z), color))
         };
 
         let page_widget: AnyElement = if page_editing && has_tab {
             div()
                 .id("toolbar-page-input")
-                .h(px(26.0))
-                .min_w(px(64.0))
-                .px(px(8.0))
-                .rounded(px(4.0))
+                .h(spx(26.0, z))
+                .min_w(spx(64.0, z))
+                .px(spx(8.0, z))
+                .rounded(spx(4.0, z))
                 .bg(t.input_bg)
                 .border_1()
                 .border_color(t.accent)
@@ -95,16 +97,16 @@ impl SumatRustApp {
                 .text_xs()
                 .text_color(t.chrome_fg)
                 .child(jump_before)
-                .child(div().w(px(1.5)).h(px(13.0)).bg(t.accent))
+                .child(div().w(spx(1.5, z)).h(spx(13.0, z)).bg(t.accent))
                 .child(jump_after)
                 .into_any_element()
         } else {
             div()
                 .id("toolbar-page-indicator")
-                .h(px(26.0))
-                .min_w(px(64.0))
-                .px(px(8.0))
-                .rounded(px(4.0))
+                .h(spx(26.0, z))
+                .min_w(spx(64.0, z))
+                .px(spx(8.0, z))
+                .rounded(spx(4.0, z))
                 .bg(t.input_bg)
                 .border_1()
                 .border_color(t.hairline)
@@ -130,9 +132,9 @@ impl SumatRustApp {
         let panel_pill = |id: &'static str, label: &'static str, active: bool| {
             div()
                 .id(id)
-                .h(px(24.0))
-                .px(px(8.0))
-                .rounded(px(4.0))
+                .h(spx(24.0, z))
+                .px(spx(8.0, z))
+                .rounded(spx(4.0, z))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -146,8 +148,9 @@ impl SumatRustApp {
 
         let left_group = div()
             .flex()
+            .flex_shrink_0()
             .items_center()
-            .gap(px(2.0))
+            .gap(spx(2.0, z))
             .child(icon_btn("tb-open", icons::FOLDER_OPEN, "Open", true).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
@@ -189,10 +192,10 @@ impl SumatRustApp {
                     .child(
                     div()
                         .id("tb-zoom-selector")
-                        .h(px(26.0))
-                        .min_w(px(110.0))
-                        .px(px(8.0))
-                        .rounded(px(4.0))
+                        .h(spx(26.0, z))
+                        .min_w(spx(110.0, z))
+                        .px(spx(8.0, z))
+                        .rounded(spx(4.0, z))
                         .bg(t.input_bg)
                         .border_1()
                         .border_color(if self.zoom_menu_open {
@@ -203,7 +206,7 @@ impl SumatRustApp {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(6.0))
+                        .gap(spx(6.0, z))
                         .text_xs()
                         .text_color(if has_tab { t.chrome_fg } else { t.muted_fg })
                         .when(has_tab, |el| {
@@ -222,7 +225,7 @@ impl SumatRustApp {
                         .child(SharedString::from(zoom_label))
                         .child(icons::icon(
                             icons::CHEVRON_DOWN,
-                            px(14.0),
+                            spx(14.0, z),
                             if has_tab { t.chrome_fg } else { t.muted_fg },
                         )),
            
@@ -233,7 +236,7 @@ impl SumatRustApp {
                                 .absolute()
                                 .top_full()
                                 .left_0()
-                                .pt(px(4.0))
+                                .pt(spx(4.0, z))
                                 .child(self.render_zoom_menu(cx)),
                         ))
                     }),
@@ -262,9 +265,9 @@ impl SumatRustApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.0))
-                    .p(px(2.0))
-                    .rounded(px(5.0))
+                    .gap(spx(2.0, z))
+                    .p(spx(2.0, z))
+                    .rounded(spx(5.0, z))
                     .bg(t.input_bg)
                     .border_1()
                     .border_color(t.hairline)
@@ -330,15 +333,16 @@ impl SumatRustApp {
 
         let right_group = div()
             .flex()
+            .flex_shrink_0()
             .items_center()
-            .gap(px(4.0))
+            .gap(spx(4.0, z))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.0))
-                    .p(px(2.0))
-                    .rounded(px(5.0))
+                    .gap(spx(2.0, z))
+                    .p(spx(2.0, z))
+                    .rounded(spx(5.0, z))
                     .bg(t.input_bg)
                     .border_1()
                     .border_color(t.hairline)
@@ -376,12 +380,14 @@ impl SumatRustApp {
             );
 
         div()
-            .h(px(38.0))
+            .id("main-toolbar")
+            .h(spx(38.0, z))
             .w_full()
+            .overflow_x_scroll()
             .bg(t.window_bg)
             .border_b_1()
             .border_color(t.hairline)
-            .px(px(8.0))
+            .px(spx(8.0, z))
             .flex()
             .items_center()
             .justify_between()

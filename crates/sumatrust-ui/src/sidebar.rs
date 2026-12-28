@@ -1,3 +1,4 @@
+use crate::spx;
 use crate::app::SumatRustApp;
 use crate::icons;
 use crate::tabs::{SidebarMode, is_outline_rtl};
@@ -21,10 +22,16 @@ impl SumatRustApp {
         }
 
         let t = self.theme;
+        let z = self.ui_zoom();
         let width = self.sidebar_width;
         let mode = self.sidebar_mode;
         let render_mode = self.settings.page_theme;
-        let sidebar_h = (f32::from(window.viewport_size().height) as f64 - 110.0).max(200.0);
+        // Titlebar + accent line + toolbar (+ find bar) plus the sidebar header, all scaled by UI zoom.
+        let accent = if self.tabs.is_empty() { 1.0 } else { 2.0 };
+        let chrome_h = (36.0 + accent + 38.0 + if self.find_open { 38.0 } else { 0.0 } + 32.0) * z as f64;
+        let sidebar_h = (f32::from(window.viewport_size().height) as f64 - chrome_h).max(120.0);
+        let outline_row_h = OUTLINE_ROW_HEIGHT * z as f64;
+        let thumb_item_h = THUMB_ITEM_HEIGHT * z as f64;
 
         let header_title = match mode {
             SidebarMode::Contents => "Contents",
@@ -35,8 +42,8 @@ impl SumatRustApp {
         // Ensure thumbnails for visible sidebar range are scheduled
         if mode == SidebarMode::Thumbnails {
             if let Some(tab) = self.active_tab() {
-                let first = (tab.sidebar_scroll_y / THUMB_ITEM_HEIGHT).floor().max(0.0) as usize;
-                let count = (sidebar_h / THUMB_ITEM_HEIGHT).ceil() as usize + 2;
+                let first = (tab.sidebar_scroll_y / thumb_item_h).floor().max(0.0) as usize;
+                let count = (sidebar_h / thumb_item_h).ceil() as usize + 2;
                 let last = (first + count).min(tab.page_count.saturating_sub(1));
                 if tab.page_count > 0 {
                     let tab_id = tab.id;
@@ -67,14 +74,14 @@ impl SumatRustApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .p(px(16.0))
+                        .p(spx(16.0, z))
                         .text_xs()
                         .text_color(t.muted_fg)
                         .child("No table of contents")
                         .into_any_element()
                 } else {
-                    let first = (scroll_y / OUTLINE_ROW_HEIGHT).floor().max(0.0) as usize;
-                    let visible_count = (sidebar_h / OUTLINE_ROW_HEIGHT).ceil() as usize + 2;
+                    let first = (scroll_y / outline_row_h).floor().max(0.0) as usize;
+                    let visible_count = (sidebar_h / outline_row_h).ceil() as usize + 2;
                     let end = (first + visible_count).min(rows.len());
 
                     let mut list = div()
@@ -93,7 +100,7 @@ impl SumatRustApp {
                                 ScrollDelta::Lines(l) => l.y as f64 * 36.0,
                             };
                             if let Some(tab) = this.active_tab_mut() {
-                                let total_h = tab.flattened_outline().len() as f64 * OUTLINE_ROW_HEIGHT;
+                                let total_h = tab.flattened_outline().len() as f64 * outline_row_h;
                                 let max_scroll = (total_h - sidebar_h).max(0.0);
                                 tab.sidebar_scroll_y = (tab.sidebar_scroll_y - dy).clamp(0.0, max_scroll);
                                 cx.notify();
@@ -101,8 +108,8 @@ impl SumatRustApp {
                         }));
 
                     for (idx, row) in rows.iter().enumerate().take(end).skip(first) {
-                        let top = idx as f64 * OUTLINE_ROW_HEIGHT - scroll_y;
-                        let indent = (row.depth as f32 * 14.0).min(84.0) + 8.0;
+                        let top = idx as f64 * outline_row_h - scroll_y;
+                        let indent = ((row.depth as f32 * 14.0).min(84.0) + 8.0) * z;
                         let is_active = row.page == Some(current_page);
                         let key_clone = row.key.clone();
                         let target_page = row.page;
@@ -115,12 +122,12 @@ impl SumatRustApp {
                                 .top(px(top as f32))
                                 .left(px(0.0))
                                 .w_full()
-                                .h(px(OUTLINE_ROW_HEIGHT as f32))
-                                .when(rtl, |el| el.flex_row_reverse().pr(px(indent)).pl(px(8.0)))
-                                .when(!rtl, |el| el.pl(px(indent)).pr(px(8.0)))
+                                .h(px(outline_row_h as f32))
+                                .when(rtl, |el| el.flex_row_reverse().pr(px(indent)).pl(spx(8.0, z)))
+                                .when(!rtl, |el| el.pl(px(indent)).pr(spx(8.0, z)))
                                 .flex()
                                 .items_center()
-                                .gap(px(4.0))
+                                .gap(spx(4.0, z))
                                 .cursor_pointer()
                                 .when(is_active, |el| {
                                     let el = el.bg(t.surface_elevated).border_color(t.accent);
@@ -145,13 +152,13 @@ impl SumatRustApp {
                                     };
                                     div()
                                         .id(("outline-toggle", idx))
-                                        .w(px(18.0))
-                                        .h(px(18.0))
+                                        .w(spx(18.0, z))
+                                        .h(spx(18.0, z))
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .text_color(t.chrome_fg)
-                                        .rounded(px(3.0))
+                                        .rounded(spx(3.0, z))
                                         .hover(move |s| s.bg(t.hover_bg))
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -163,10 +170,10 @@ impl SumatRustApp {
                                                 }
                                             }),
                                         )
-                                        .child(icons::icon(caret, px(14.0), t.chrome_fg))
+                                        .child(icons::icon(caret, spx(14.0, z), t.chrome_fg))
                                         .into_any_element()
                                 } else {
-                                    div().w(px(18.0)).into_any_element()
+                                    div().w(spx(18.0, z)).into_any_element()
                                 })
                                 .child(
                                     div()
@@ -192,8 +199,8 @@ impl SumatRustApp {
             SidebarMode::Thumbnails => {
                 let (page_count, scroll_y, current_page, thumbs) = if let Some(tab) = self.active_tab()
                 {
-                    let first = (tab.sidebar_scroll_y / THUMB_ITEM_HEIGHT).floor().max(0.0) as usize;
-                    let visible_count = (sidebar_h / THUMB_ITEM_HEIGHT).ceil() as usize + 2;
+                    let first = (tab.sidebar_scroll_y / thumb_item_h).floor().max(0.0) as usize;
+                    let visible_count = (sidebar_h / thumb_item_h).ceil() as usize + 2;
                     let end = (first + visible_count).min(tab.page_count);
                     let mut slice = Vec::new();
                     for p in first..end {
@@ -207,7 +214,7 @@ impl SumatRustApp {
 
                 let page_bg = rgb(background_rgb(render_mode).to_u32());
                 let thumb_w = (width - 40.0).clamp(90.0, 220.0);
-                let thumb_h = 148.0f32;
+                let thumb_h = 148.0f32 * z;
 
                 let mut list = div()
                     .relative()
@@ -225,7 +232,7 @@ impl SumatRustApp {
                             ScrollDelta::Lines(l) => l.y as f64 * 48.0,
                         };
                         if let Some(tab) = this.active_tab_mut() {
-                            let total_h = page_count as f64 * THUMB_ITEM_HEIGHT + 16.0;
+                            let total_h = page_count as f64 * thumb_item_h + 16.0 * z as f64;
                             let max_scroll = (total_h - sidebar_h).max(0.0);
                             tab.sidebar_scroll_y = (tab.sidebar_scroll_y - dy).clamp(0.0, max_scroll);
                             cx.notify();
@@ -233,7 +240,7 @@ impl SumatRustApp {
                     }));
 
                 for (page_idx, thumb_img) in thumbs {
-                    let top = page_idx as f64 * THUMB_ITEM_HEIGHT + 10.0 - scroll_y;
+                    let top = page_idx as f64 * thumb_item_h + 10.0 * z as f64 - scroll_y;
                     let is_active = page_idx == current_page;
                     let page_num = SharedString::from(format!("{}", page_idx + 1));
 
@@ -244,11 +251,11 @@ impl SumatRustApp {
                             .top(px(top as f32))
                             .left(px(0.0))
                             .w_full()
-                            .h(px(THUMB_ITEM_HEIGHT as f32))
+                            .h(px(thumb_item_h as f32))
                             .flex()
                             .flex_col()
                             .items_center()
-                            .gap(px(5.0))
+                            .gap(spx(5.0, z))
                             .cursor_pointer()
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -261,7 +268,7 @@ impl SumatRustApp {
                                     .w(px(thumb_w))
                                     .h(px(thumb_h))
                                     .bg(page_bg)
-                                    .rounded(px(3.0))
+                                    .rounded(spx(3.0, z))
                                     .overflow_hidden()
                                     .border_2()
                                     .border_color(if is_active { t.accent } else { t.hairline })
@@ -304,9 +311,9 @@ impl SumatRustApp {
             .flex_col()
             .child(
                 div()
-                    .h(px(32.0))
+                    .h(spx(32.0, z))
                     .w_full()
-                    .px(px(10.0))
+                    .px(spx(10.0, z))
                     .border_b_1()
                     .border_color(t.hairline)
                     .flex()
@@ -322,9 +329,9 @@ impl SumatRustApp {
                     .child(
                         div()
                             .id("sidebar-close")
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .rounded(px(3.0))
+                            .w(spx(20.0, z))
+                            .h(spx(20.0, z))
+                            .rounded(spx(3.0, z))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -346,7 +353,7 @@ impl SumatRustApp {
         // 4px resize splitter handle on the right edge
         let splitter = div()
             .id("sidebar-resizer")
-            .w(px(4.0))
+            .w(spx(4.0, z))
             .h_full()
             .bg(t.hairline)
             .cursor_col_resize()

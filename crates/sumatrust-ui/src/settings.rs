@@ -12,9 +12,10 @@ pub(crate) enum FontDropdown {
 }
 
 use crate::app::SumatRustApp;
+use crate::spx;
 use crate::palette::{build_palette_items, filter_palette_items};
 use gpui::{
-    deferred, div, prelude::*, px, rgb, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
+    deferred, div, prelude::*, rgb, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
 };
 use std::path::Path;
 use sumatrust_core::color::{background_rgb, text_rgb};
@@ -52,13 +53,14 @@ impl SumatRustApp {
     fn render_hamburger_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let recents: Vec<String> = self.recent_files.iter().take(12).cloned().collect();
+        let z = self.ui_zoom();
 
         let menu_item = |id: &'static str, label: &'static str, shortcut: &'static str| {
             div()
                 .id(id)
-                .h(px(30.0))
-                .px(px(12.0))
-                .rounded(px(4.0))
+                .h(spx(30.0, z))
+                .px(spx(12.0, z))
+                .rounded(spx(4.0, z))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -73,18 +75,21 @@ impl SumatRustApp {
         let mut panel = div()
             .id("hamburger-menu")
             .absolute()
-            .top(px(38.0))
-            .left(px(6.0))
-            .w(px(270.0))
-            .p(px(6.0))
-            .rounded(px(6.0))
+            .max_h_full()
+            .overflow_y_scroll()
+            .top(spx(38.0, z))
+            .left(spx(6.0, z))
+            .w(spx(270.0, z))
+            .max_w_full()
+            .p(spx(6.0, z))
+            .rounded(spx(6.0, z))
             .bg(t.panel_bg)
             .border_1()
             .border_color(t.hairline)
             .shadow(t.menu_shadow())
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(spx(2.0, z))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, _window, cx| {
@@ -121,11 +126,11 @@ impl SumatRustApp {
 
         if !recents.is_empty() {
             panel = panel
-                .child(div().h(px(1.0)).w_full().my(px(4.0)).bg(t.hairline))
+                .child(div().h(spx(1.0, z)).w_full().my(spx(4.0, z)).bg(t.hairline))
                 .child(
                     div()
-                        .px(px(10.0))
-                        .py(px(2.0))
+                        .px(spx(10.0, z))
+                        .py(spx(2.0, z))
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.muted_fg)
@@ -143,9 +148,9 @@ impl SumatRustApp {
                 panel = panel.child(
                     div()
                         .id(("hm-recent", idx))
-                        .h(px(26.0))
-                        .px(px(12.0))
-                        .rounded(px(4.0))
+                        .h(spx(26.0, z))
+                        .px(spx(12.0, z))
+                        .rounded(spx(4.0, z))
                         .flex()
                         .items_center()
                         .cursor_pointer()
@@ -167,7 +172,7 @@ impl SumatRustApp {
         }
 
         panel = panel
-            .child(div().h(px(1.0)).w_full().my(px(4.0)).bg(t.hairline))
+            .child(div().h(spx(1.0, z)).w_full().my(spx(4.0, z)).bg(t.hairline))
             .child(menu_item("hm-about", "About SumatRustPDF", "").on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, _window, cx| {
@@ -205,6 +210,7 @@ impl SumatRustApp {
 
     pub(crate) fn render_zoom_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
+        let z = self.ui_zoom();
         let presets: [(&str, Option<ZoomMode>, Option<f64>); 9] = [
             ("Fit Width", Some(ZoomMode::FitWidth), None),
             ("Fit Page", Some(ZoomMode::FitPage), None),
@@ -220,25 +226,25 @@ impl SumatRustApp {
         let mut list = div()
             .id("zoom-menu")
             .occlude()
-            .min_w(px(170.0))
-            .p(px(5.0))
-            .rounded(px(6.0))
+            .min_w(spx(170.0, z))
+            .p(spx(5.0, z))
+            .rounded(spx(6.0, z))
             .bg(t.panel_bg)
             .border_1()
             .border_color(t.hairline)
             .shadow(t.menu_shadow())
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(spx(2.0, z))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
         for (idx, (label, zmode, custom)) in presets.into_iter().enumerate() {
             list = list.child(
                 div()
                     .id(("zoom-opt", idx))
-                    .h(px(26.0))
-                    .px(px(10.0))
-                    .rounded(px(4.0))
+                    .h(spx(26.0, z))
+                    .px(spx(10.0, z))
+                    .rounded(spx(4.0, z))
                     .flex()
                     .items_center()
                     .cursor_pointer()
@@ -291,9 +297,10 @@ impl SumatRustApp {
     ) -> AnyElement {
         let t = self.theme;
         let current_accent = self.settings.accent_color.clone();
+        let z = self.ui_zoom();
         let current_theme = self.settings.page_theme;
 
-        let mut accent_row = div().flex().flex_wrap().gap(px(8.0));
+        let mut accent_row = div().flex().flex_wrap().gap(spx(8.0, z));
         for (idx, preset) in AccentPreset::PRESETS.iter().enumerate() {
             // Preview the accent as it renders in the currently active app theme.
             let swatch_color = crate::theme::Theme::accent_for_theme(preset.hex, self.settings.app_theme);
@@ -303,9 +310,9 @@ impl SumatRustApp {
             accent_row = accent_row.child(
                 div()
                     .id(("accent-swatch", idx))
-                    .w(px(54.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
+                    .w(spx(54.0, z))
+                    .py(spx(6.0, z))
+                    .rounded(spx(6.0, z))
                     .bg(if is_selected {
                         t.surface_elevated
                     } else {
@@ -316,7 +323,7 @@ impl SumatRustApp {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(spx(4.0, z))
                     .cursor_pointer()
                     .hover(move |s| s.border_color(t.accent))
                     .on_mouse_down(
@@ -327,9 +334,9 @@ impl SumatRustApp {
                     )
                     .child(
                         div()
-                            .w(px(22.0))
-                            .h(px(22.0))
-                            .rounded(px(11.0))
+                            .w(spx(22.0, z))
+                            .h(spx(22.0, z))
+                            .rounded(spx(11.0, z))
                             .bg(swatch_color)
                             .border_1()
                             .border_color(if is_selected {
@@ -347,7 +354,7 @@ impl SumatRustApp {
             );
         }
 
-        let mut theme_row = div().flex().flex_wrap().gap(px(8.0));
+        let mut theme_row = div().flex().flex_wrap().gap(spx(8.0, z));
         for (idx, mode) in RenderMode::ALL.iter().copied().enumerate() {
             let is_selected = current_theme == mode;
             let bg_rgb = background_rgb(mode);
@@ -356,9 +363,9 @@ impl SumatRustApp {
             theme_row = theme_row.child(
                 div()
                     .id(("page-theme", idx))
-                    .w(px(86.0))
-                    .p(px(6.0))
-                    .rounded(px(6.0))
+                    .w(spx(86.0, z))
+                    .p(spx(6.0, z))
+                    .rounded(spx(6.0, z))
                     .bg(if is_selected {
                         t.surface_elevated
                     } else {
@@ -369,7 +376,7 @@ impl SumatRustApp {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(spx(6.0, z))
                     .cursor_pointer()
                     .hover(move |s| s.border_color(t.accent))
                     .on_mouse_down(
@@ -381,8 +388,8 @@ impl SumatRustApp {
                     .child(
                         div()
                             .w_full()
-                            .h(px(44.0))
-                            .rounded(px(4.0))
+                            .h(spx(44.0, z))
+                            .rounded(spx(4.0, z))
                             .bg(rgb(bg_rgb.to_u32()))
                             .border_1()
                             .border_color(t.hairline)
@@ -407,7 +414,7 @@ impl SumatRustApp {
         let appearance_pane = div()
             .flex()
             .flex_col()
-            .gap(px(18.0))
+            .gap(spx(18.0, z))
             .when(!is_embedded, |el| {
                 el.child({
                 use sumatrust_core::persistence::AppTheme;
@@ -416,9 +423,9 @@ impl SumatRustApp {
                     let active = current_app_theme == value;
                     div()
                         .id(id)
-                        .h(px(26.0))
-                        .px(px(14.0))
-                        .rounded(px(4.0))
+                        .h(spx(26.0, z))
+                        .px(spx(14.0, z))
+                        .rounded(spx(4.0, z))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -438,7 +445,7 @@ impl SumatRustApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(spx(8.0, z))
                     .child(
                         div()
                             .text_xs()
@@ -450,9 +457,9 @@ impl SumatRustApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(2.0))
-                            .p(px(2.0))
-                            .rounded(px(5.0))
+                            .gap(spx(2.0, z))
+                            .p(spx(2.0, z))
+                            .rounded(spx(5.0, z))
                             .bg(t.input_bg)
                             .border_1()
                             .border_color(t.hairline)
@@ -464,7 +471,7 @@ impl SumatRustApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(spx(8.0, z))
                     .child(
                         div()
                             .text_xs()
@@ -479,7 +486,7 @@ impl SumatRustApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(spx(8.0, z))
                     .child(
                         div()
                             .text_xs()
@@ -488,13 +495,137 @@ impl SumatRustApp {
                             .child("PAGE COLOR MODE"),
                     )
                     .child(theme_row),
-            );
+            )
+            .child({
+                use sumatrust_core::persistence::{UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_STEP};
+                let zoom = self.ui_zoom();
+                let pct = (zoom * 100.0).round() as i32;
+                let at_min = zoom <= UI_ZOOM_MIN + 0.001;
+                let at_max = zoom >= UI_ZOOM_MAX - 0.001;
+
+                let step_btn = |id: &'static str, label: &'static str, enabled: bool| {
+                    div()
+                        .id(id)
+                        .w(spx(30.0, z))
+                        .h(spx(28.0, z))
+                        .rounded(spx(4.0, z))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_sm()
+                        .bg(t.input_bg)
+                        .text_color(if enabled { t.chrome_fg } else { t.muted_fg })
+                        .when(enabled, |el| {
+                            el.cursor_pointer().hover(move |st| st.bg(t.hover_bg))
+                        })
+                        .when(!enabled, |el| el.opacity(0.45))
+                        .child(label)
+                };
+
+                let mut presets = div().flex().flex_wrap().items_center().gap(spx(6.0, z));
+                for (idx, preset) in [0.50f32, 0.75, 1.00, 1.25, 1.50, 2.00].into_iter().enumerate() {
+                    let active = (zoom - preset).abs() < 0.001;
+                    let label = format!("{}%", (preset * 100.0).round() as i32);
+                    presets = presets.child(
+                        div()
+                            .id(("settings-ui-zoom-preset", idx))
+                            .h(spx(26.0, z))
+                            .px(spx(10.0, z))
+                            .rounded(spx(4.0, z))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(if active { t.accent } else { t.input_bg })
+                            .text_color(if active { t.accent_fg } else { t.chrome_fg })
+                            .when(!active, |el| el.hover(move |st| st.bg(t.hover_bg)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _ev, _window, cx| {
+                                    this.set_ui_zoom(preset, cx);
+                                }),
+                            )
+                            .child(label),
+                    );
+                }
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(spx(8.0, z))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.muted_fg)
+                            .child("UI ZOOM"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(spx(10.0, z))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(spx(2.0, z))
+                                    .p(spx(2.0, z))
+                                    .rounded(spx(5.0, z))
+                                    .bg(t.input_bg)
+                                    .border_1()
+                                    .border_color(t.hairline)
+                                    .child(
+                                        step_btn("settings-ui-zoom-out", "−", !at_min).when(!at_min, |el| {
+                                            el.on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _ev, _window, cx| {
+                                                    let next = this.ui_zoom() - UI_ZOOM_STEP;
+                                                    this.set_ui_zoom(next, cx);
+                                                }),
+                                            )
+                                        }),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w(spx(52.0, z))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t.chrome_fg)
+                                            .child(format!("{pct}%")),
+                                    )
+                                    .child(
+                                        step_btn("settings-ui-zoom-in", "+", !at_max).when(!at_max, |el| {
+                                            el.on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _ev, _window, cx| {
+                                                    let next = this.ui_zoom() + UI_ZOOM_STEP;
+                                                    this.set_ui_zoom(next, cx);
+                                                }),
+                                            )
+                                        }),
+                                    ),
+                            )
+                            .child(presets),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(t.muted_fg)
+                            .child("Scales the interface (50%–200%). Document page zoom is unchanged."),
+                    )
+            });
 
         let system_pane = 
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(spx(8.0, z))
                     .child(
                         div()
                             .text_xs()
@@ -506,13 +637,13 @@ impl SumatRustApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(spx(10.0, z))
                             .child(
                                 div()
                                     .id("settings-assoc-toggle")
-                                    .h(px(30.0))
-                                    .px(px(12.0))
-                                    .rounded(px(5.0))
+                                    .h(spx(30.0, z))
+                                    .px(spx(12.0, z))
+                                    .rounded(spx(5.0, z))
                                     .bg(t.surface_elevated)
                                     .border_1()
                                     .border_color(t.hairline)
@@ -569,13 +700,13 @@ impl SumatRustApp {
                 indicator.a = 0.16;
                 div()
                     .id(id)
-                    .h(px(32.0))
-                    .rounded(px(6.0))
+                    .h(spx(32.0, z))
+                    .rounded(spx(6.0, z))
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .pl(px(8.0))
-                    .pr(px(10.0))
+                    .gap(spx(8.0, z))
+                    .pl(spx(8.0, z))
+                    .pr(spx(10.0, z))
                     .cursor_pointer()
                     .text_sm()
                     .when(active, |el| {
@@ -596,9 +727,9 @@ impl SumatRustApp {
                     )
                     .child(
                         div()
-                            .w(px(3.0))
-                            .h(px(16.0))
-                            .rounded(px(1.5))
+                            .w(spx(3.0, z))
+                            .h(spx(16.0, z))
+                            .rounded(spx(1.5, z))
                             .when(active, |el| el.bg(t.accent)),
                     )
                     .child(label)
@@ -606,22 +737,23 @@ impl SumatRustApp {
 
         let sidebar = div()
             .id("settings-sidebar")
-            .w(px(164.0))
-            .flex_shrink_0()
+            .w(spx(164.0, z))
+            .flex_shrink_1()
+            .min_w(spx(108.0, z))
             .h_full()
-            .p(px(10.0))
+            .p(spx(10.0, z))
             .bg(t.sidebar_bg)
             .border_r_1()
             .border_color(t.hairline)
-            .rounded_bl(px(9.0))
+            .rounded_bl(spx(9.0, z))
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(spx(2.0, z))
             .child(
                 div()
-                    .px(px(10.0))
-                    .pt(px(4.0))
-                    .pb(px(8.0))
+                    .px(spx(10.0, z))
+                    .pt(spx(4.0, z))
+                    .pb(spx(8.0, z))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.muted_fg)
@@ -647,16 +779,16 @@ impl SumatRustApp {
             .flex_shrink_0()
             .flex()
             .justify_end()
-            .px(px(22.0))
-            .py(px(12.0))
+            .px(spx(22.0, z))
+            .py(spx(12.0, z))
             .border_t_1()
             .border_color(t.hairline)
             .child(
                 div()
                     .id("settings-done")
-                    .h(px(30.0))
-                    .px(px(16.0))
-                    .rounded(px(5.0))
+                    .h(spx(30.0, z))
+                    .px(spx(16.0, z))
+                    .rounded(spx(5.0, z))
                     .bg(t.accent)
                     .text_color(t.accent_fg)
                     .flex()
@@ -691,10 +823,10 @@ impl SumatRustApp {
                         // Keep wheel scrolling inside the settings pane.
                         cx.stop_propagation();
                     })
-                    .p(px(22.0))
+                    .p(spx(22.0, z))
                     .flex()
                     .flex_col()
-                    .gap(px(18.0))
+                    .gap(spx(18.0, z))
                     .when(cat == SettingsCategory::Appearance, |el| {
                         el.child(appearance_pane)
                     })
@@ -705,11 +837,11 @@ impl SumatRustApp {
 
         let modal = div()
             .id("settings-modal")
-            .w(px(740.0))
-            .h(px(500.0))
+            .w(spx(740.0, z))
+            .h(spx(500.0, z))
             .max_w_full()
             .max_h_full()
-            .rounded(px(10.0))
+            .rounded(spx(10.0, z))
             .bg(t.panel_bg)
             .border_1()
             .border_color(t.hairline)
@@ -721,9 +853,9 @@ impl SumatRustApp {
             .child(
                 div()
                     .flex_shrink_0()
-                    .h(px(46.0))
-                    .pl(px(18.0))
-                    .pr(px(12.0))
+                    .h(spx(46.0, z))
+                    .pl(spx(18.0, z))
+                    .pr(spx(12.0, z))
                     .border_b_1()
                     .border_color(t.hairline)
                     .flex()
@@ -739,9 +871,9 @@ impl SumatRustApp {
                     .child(
                         div()
                             .id("settings-close")
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .rounded(px(4.0))
+                            .w(spx(24.0, z))
+                            .h(spx(24.0, z))
+                            .rounded(spx(4.0, z))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -797,6 +929,7 @@ impl SumatRustApp {
         let Some(prompt) = &self.password_prompt else {
             return div().into_any_element();
         };
+        let z = self.ui_zoom();
         let filename = prompt
             .path
             .file_name()
@@ -809,16 +942,17 @@ impl SumatRustApp {
 
         let modal = div()
             .id("password-modal")
-            .w(px(390.0))
-            .p(px(20.0))
-            .rounded(px(10.0))
+            .w(spx(390.0, z))
+            .max_w_full()
+            .p(spx(20.0, z))
+            .rounded(spx(10.0, z))
             .bg(t.panel_bg)
             .border_1()
             .border_color(t.hairline)
             .shadow(t.menu_shadow())
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(spx(12.0, z))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -845,10 +979,10 @@ impl SumatRustApp {
             })
             .child(
                 div()
-                    .h(px(32.0))
+                    .h(spx(32.0, z))
                     .w_full()
-                    .px(px(10.0))
-                    .rounded(px(5.0))
+                    .px(spx(10.0, z))
+                    .rounded(spx(5.0, z))
                     .bg(t.input_bg)
                     .border_1()
                     .border_color(t.accent)
@@ -857,12 +991,12 @@ impl SumatRustApp {
                     .text_sm()
                     .text_color(t.chrome_fg)
                     .when(is_empty, |el| {
-                        el.child(div().w(px(1.5)).h(px(15.0)).bg(t.accent))
+                        el.child(div().w(spx(1.5, z)).h(spx(15.0, z)).bg(t.accent))
                             .child(div().text_xs().text_color(t.muted_fg).child("Password…"))
                     })
                     .when(!is_empty, |el| {
                         el.child(before)
-                            .child(div().w(px(1.5)).h(px(15.0)).bg(t.accent))
+                            .child(div().w(spx(1.5, z)).h(spx(15.0, z)).bg(t.accent))
                             .child(after)
                     }),
             )
@@ -870,14 +1004,14 @@ impl SumatRustApp {
                 div()
                     .flex()
                     .justify_end()
-                    .gap(px(8.0))
-                    .pt(px(4.0))
+                    .gap(spx(8.0, z))
+                    .pt(spx(4.0, z))
                     .child(
                         div()
                             .id("pw-cancel")
-                            .h(px(30.0))
-                            .px(px(14.0))
-                            .rounded(px(5.0))
+                            .h(spx(30.0, z))
+                            .px(spx(14.0, z))
+                            .rounded(spx(5.0, z))
                             .bg(t.surface_elevated)
                             .flex()
                             .items_center()
@@ -897,9 +1031,9 @@ impl SumatRustApp {
                     .child(
                         div()
                             .id("pw-unlock")
-                            .h(px(30.0))
-                            .px(px(16.0))
-                            .rounded(px(5.0))
+                            .h(spx(30.0, z))
+                            .px(spx(16.0, z))
+                            .rounded(spx(5.0, z))
                             .bg(t.accent)
                             .text_color(t.accent_fg)
                             .flex()
@@ -935,18 +1069,20 @@ impl SumatRustApp {
 
     fn render_about_modal(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
+        let z = self.ui_zoom();
         let modal = div()
             .id("about-modal")
-            .w(px(380.0))
-            .p(px(22.0))
-            .rounded(px(10.0))
+            .w(spx(380.0, z))
+            .max_w_full()
+            .p(spx(22.0, z))
+            .rounded(spx(10.0, z))
             .bg(t.panel_bg)
             .border_1()
             .border_color(t.hairline)
             .shadow(t.menu_shadow())
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(spx(10.0, z))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -971,13 +1107,13 @@ impl SumatRustApp {
                 div()
                     .flex()
                     .justify_end()
-                    .pt(px(8.0))
+                    .pt(spx(8.0, z))
                     .child(
                         div()
                             .id("about-close")
-                            .h(px(28.0))
-                            .px(px(14.0))
-                            .rounded(px(5.0))
+                            .h(spx(28.0, z))
+                            .px(spx(14.0, z))
+                            .rounded(spx(5.0, z))
                             .bg(t.accent)
                             .text_color(t.accent_fg)
                             .flex()
@@ -1021,6 +1157,7 @@ impl SumatRustApp {
     fn render_palette_overlay(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let all_items = build_palette_items(&self.recent_files, self.active_tab().is_some());
+        let z = self.ui_zoom();
         let matches = filter_palette_items(&all_items, &self.palette.input.value);
         if !matches.is_empty() && self.palette.selected_index >= matches.len() {
             self.palette.selected_index = matches.len() - 1;
@@ -1029,12 +1166,12 @@ impl SumatRustApp {
         let (before, after) = self.palette.input.display_parts(false);
         let is_empty = self.palette.input.value.is_empty();
 
-        let mut results_box = div().flex().flex_col().gap(px(2.0)).p(px(6.0));
+        let mut results_box = div().flex().flex_col().gap(spx(2.0, z)).p(spx(6.0, z));
         if matches.is_empty() {
             results_box = results_box.child(
                 div()
-                    .px(px(12.0))
-                    .py(px(16.0))
+                    .px(spx(12.0, z))
+                    .py(spx(16.0, z))
                     .text_xs()
                     .text_color(t.muted_fg)
                     .child("No matching commands"),
@@ -1046,9 +1183,9 @@ impl SumatRustApp {
                 results_box = results_box.child(
                     div()
                         .id(("palette-row", idx))
-                        .h(px(32.0))
-                        .px(px(10.0))
-                        .rounded(px(5.0))
+                        .h(spx(32.0, z))
+                        .px(spx(10.0, z))
+                        .rounded(spx(5.0, z))
                         .bg(if is_sel {
                             t.accent
                         } else {
@@ -1070,12 +1207,12 @@ impl SumatRustApp {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(spx(8.0, z))
                                 .child(
                                     div()
-                                        .px(px(6.0))
-                                        .py(px(1.0))
-                                        .rounded(px(3.0))
+                                        .px(spx(6.0, z))
+                                        .py(spx(1.0, z))
+                                        .rounded(spx(3.0, z))
                                         .bg(if is_sel {
                                             gpui::rgba(0x00000028).into()
                                         } else {
@@ -1101,9 +1238,10 @@ impl SumatRustApp {
 
         let card = div()
             .id("palette-card")
-            .mt(px(72.0))
-            .w(px(540.0))
-            .rounded(px(10.0))
+            .mt(spx(72.0, z))
+            .w(spx(540.0, z))
+            .max_w_full()
+            .rounded(spx(10.0, z))
             .bg(t.panel_bg)
             .border_1()
             .border_color(t.hairline)
@@ -1114,8 +1252,8 @@ impl SumatRustApp {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .h(px(44.0))
-                    .px(px(14.0))
+                    .h(spx(44.0, z))
+                    .px(spx(14.0, z))
                     .border_b_1()
                     .border_color(t.hairline)
                     .bg(t.input_bg)
@@ -1124,7 +1262,7 @@ impl SumatRustApp {
                     .text_sm()
                     .text_color(t.chrome_fg)
                     .when(is_empty, |el| {
-                        el.child(div().w(px(1.5)).h(px(16.0)).bg(t.accent))
+                        el.child(div().w(spx(1.5, z)).h(spx(16.0, z)).bg(t.accent))
                             .child(
                                 div()
                                     .text_color(t.muted_fg)
@@ -1133,7 +1271,7 @@ impl SumatRustApp {
                     })
                     .when(!is_empty, |el| {
                         el.child(before)
-                            .child(div().w(px(1.5)).h(px(16.0)).bg(t.accent))
+                            .child(div().w(spx(1.5, z)).h(spx(16.0, z)).bg(t.accent))
                             .child(after)
                     }),
             )
@@ -1168,6 +1306,7 @@ impl SumatRustApp {
     fn render_font_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let persian_on = self.settings.override_persian_font;
+        let z = self.ui_zoom();
         let english_on = self.settings.override_english_font;
         let persian_label = self.settings.persian_font.label();
         let english_label = self.settings.english_font.label();
@@ -1176,9 +1315,9 @@ impl SumatRustApp {
         let checkbox = |id: &'static str, checked: bool| {
             div()
                 .id(id)
-                .w(px(18.0))
-                .h(px(18.0))
-                .rounded(px(4.0))
+                .w(spx(18.0, z))
+                .h(spx(18.0, z))
+                .rounded(spx(4.0, z))
                 .border_1()
                 .border_color(if checked { t.accent } else { t.hairline })
                 .bg(if checked { t.accent } else { t.input_bg })
@@ -1194,17 +1333,17 @@ impl SumatRustApp {
         let dropdown_button = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
-                .h(px(30.0))
-                .min_w(px(180.0))
-                .px(px(10.0))
-                .rounded(px(5.0))
+                .h(spx(30.0, z))
+                .min_w(spx(180.0, z))
+                .px(spx(10.0, z))
+                .rounded(spx(5.0, z))
                 .bg(t.input_bg)
                 .border_1()
                 .border_color(t.hairline)
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(spx(8.0, z))
                 .cursor_pointer()
                 .text_xs()
                 .text_color(t.chrome_fg)
@@ -1213,34 +1352,34 @@ impl SumatRustApp {
                 .child(
                     gpui::svg()
                         .path("icons/chevron-down.svg")
-                        .w(px(12.0))
-                        .h(px(12.0))
+                        .w(spx(12.0, z))
+                        .h(spx(12.0, z))
                         .text_color(t.muted_fg),
                 )
         };
 
         let mut persian_menu = div()
             .absolute()
-            .top(px(34.0))
+            .top(spx(34.0, z))
             .right_0()
-            .w(px(190.0))
-            .p(px(4.0))
-            .rounded(px(6.0))
+            .w(spx(190.0, z))
+            .p(spx(4.0, z))
+            .rounded(spx(6.0, z))
             .bg(t.panel_bg)
             .border_1()
             .border_color(t.hairline)
             .shadow(t.menu_shadow())
             .flex()
             .flex_col()
-            .gap(px(2.0));
+            .gap(spx(2.0, z));
         for (idx, font) in sumatrust_core::fonts::PersianFont::ALL.iter().copied().enumerate() {
             let selected = self.settings.persian_font == font;
             persian_menu = persian_menu.child(
                 div()
                     .id(("persian-font", idx))
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .rounded(px(4.0))
+                    .h(spx(28.0, z))
+                    .px(spx(8.0, z))
+                    .rounded(spx(4.0, z))
                     .flex()
                     .items_center()
                     .cursor_pointer()
@@ -1264,26 +1403,26 @@ impl SumatRustApp {
 
         let mut english_menu = div()
             .absolute()
-            .top(px(34.0))
+            .top(spx(34.0, z))
             .right_0()
-            .w(px(190.0))
-            .p(px(4.0))
-            .rounded(px(6.0))
+            .w(spx(190.0, z))
+            .p(spx(4.0, z))
+            .rounded(spx(6.0, z))
             .bg(t.panel_bg)
             .border_1()
             .border_color(t.hairline)
             .shadow(t.menu_shadow())
             .flex()
             .flex_col()
-            .gap(px(2.0));
+            .gap(spx(2.0, z));
         for (idx, font) in sumatrust_core::fonts::EnglishFont::ALL.iter().copied().enumerate() {
             let selected = self.settings.english_font == font;
             english_menu = english_menu.child(
                 div()
                     .id(("english-font", idx))
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .rounded(px(4.0))
+                    .h(spx(28.0, z))
+                    .px(spx(8.0, z))
+                    .rounded(spx(4.0, z))
                     .flex()
                     .items_center()
                     .cursor_pointer()
@@ -1308,7 +1447,7 @@ impl SumatRustApp {
         div()
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(spx(14.0, z))
             .child(
                 div()
                     .text_xs()
@@ -1320,12 +1459,12 @@ impl SumatRustApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.0))
+                    .gap(spx(12.0, z))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(spx(8.0, z))
                             .child(
                                 checkbox("persian-font-override", persian_on).on_mouse_down(
                                     MouseButton::Left,
@@ -1373,12 +1512,12 @@ impl SumatRustApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.0))
+                    .gap(spx(12.0, z))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(spx(8.0, z))
                             .child(
                                 checkbox("english-font-override", english_on).on_mouse_down(
                                     MouseButton::Left,

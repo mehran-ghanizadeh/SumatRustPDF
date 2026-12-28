@@ -3,9 +3,10 @@ use crate::palette::{
 };
 use crate::tabs::{DocumentTab, PageRenderKey, SidebarMode};
 use crate::text_input::{TextInputOutcome, TextInputState};
+use crate::spx;
 use crate::theme::Theme;
 use gpui::{
-    actions, div, prelude::*, px, App, Context, FocusHandle, IntoElement, KeyBinding, KeyDownEvent,
+    actions, div, prelude::*, App, Context, FocusHandle, IntoElement, KeyBinding, KeyDownEvent,
     MouseButton, Render, RenderImage, SharedString, Window,
 };
 use image::{Frame, RgbaImage};
@@ -111,6 +112,22 @@ fn hwnd_from_window(window: &Window) -> Option<isize> {
 impl SumatRustApp {
     pub(crate) fn is_embedded(&self) -> bool {
         self.embed.is_embedded()
+    }
+
+    /// Current UI chrome zoom, clamped to 50%..=200%. Does not affect document page zoom.
+    pub(crate) fn ui_zoom(&self) -> f32 {
+        sumatrust_core::persistence::clamp_ui_zoom(self.settings.ui_zoom)
+    }
+
+    /// Sets UI zoom, persists it, and re-renders immediately.
+    pub(crate) fn set_ui_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        let next = sumatrust_core::persistence::clamp_ui_zoom(zoom);
+        if (next - self.ui_zoom()).abs() < 0.001 {
+            return;
+        }
+        self.settings.ui_zoom = next;
+        let _ = self.settings_store.save(&self.settings);
+        cx.notify();
     }
 
     pub fn new(
@@ -317,12 +334,14 @@ impl SumatRustApp {
 
     pub(crate) fn viewport_dimensions(&self, window: &Window) -> (f64, f64) {
         let win = window.viewport_size();
+        let z = self.ui_zoom() as f64;
         let sidebar_w = if self.sidebar_mode != SidebarMode::Hidden && self.active_tab().is_some() {
-            self.sidebar_width as f64 + 4.0
+            self.sidebar_width as f64 + 4.0 * z
         } else {
             0.0
         };
-        let top_chrome = 36.0 + 2.0 + 38.0 + if self.find_open { 38.0 } else { 0.0 };
+        let accent = if self.tabs.is_empty() { 1.0 } else { 2.0 };
+        let top_chrome = (36.0 + accent + 38.0 + if self.find_open { 38.0 } else { 0.0 }) * z;
         let vw = (f32::from(win.width) as f64 - sidebar_w).max(200.0);
         let vh = (f32::from(win.height) as f64 - top_chrome).max(200.0);
         (vw, vh)
@@ -1506,6 +1525,10 @@ impl Render for SumatRustApp {
             let _ = window.drop_image(img);
         }
 
+        // Scale rem-based text (text_xs/sm/base/lg/xl) with UI zoom.
+        // Explicit spx(, z) chrome sizes are scaled separately via spx().
+        window.set_rem_size(gpui::px(16.0 * self.ui_zoom()));
+
         let t = self.theme;
         let titlebar = self.render_titlebar(window, cx);
         let toolbar = self.render_toolbar(window, cx);
@@ -1518,6 +1541,7 @@ impl Render for SumatRustApp {
         let viewport = self.render_viewport(window, cx);
         let overlays = self.render_overlays(window, cx);
         let toast = self.toast_message.clone();
+        let z = self.ui_zoom();
 
         div()
             .id("sumatrust-root")
@@ -1633,18 +1657,18 @@ impl Render for SumatRustApp {
                     div()
                         .id("toast-banner")
                         .absolute()
-                        .bottom(px(16.0))
-                        .right(px(16.0))
-                        .px(px(14.0))
-                        .py(px(8.0))
-                        .rounded(px(6.0))
+                        .bottom(spx(16.0, z))
+                        .right(spx(16.0, z))
+                        .px(spx(14.0, z))
+                        .py(spx(8.0, z))
+                        .rounded(spx(6.0, z))
                         .bg(t.panel_bg)
                         .border_1()
                         .border_color(t.accent)
                         .shadow(t.menu_shadow())
                         .flex()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(spx(10.0, z))
                         .text_xs()
                         .text_color(t.chrome_fg)
                         .child(SharedString::from(msg))

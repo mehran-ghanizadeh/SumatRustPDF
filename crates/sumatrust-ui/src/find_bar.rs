@@ -1,6 +1,7 @@
+use crate::spx;
 use crate::app::SumatRustApp;
 use crate::icons;
-use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, Context, MouseButton, SharedString, Window};
 
 impl SumatRustApp {
     pub(crate) fn render_find_bar(
@@ -9,6 +10,7 @@ impl SumatRustApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.theme;
+        let z = self.ui_zoom();
         let (before, after) = self.find_input.display_parts(false);
         let is_empty = self.find_input.value.is_empty();
 
@@ -30,12 +32,12 @@ impl SumatRustApp {
 
         div()
             .id("find-bar")
-            .h(px(38.0))
+            .h(spx(38.0, z))
             .w_full()
             .bg(t.panel_bg)
             .border_b_1()
             .border_color(t.hairline)
-            .px(px(12.0))
+            .px(spx(12.0, z))
             .flex()
             .items_center()
             .justify_between()
@@ -43,14 +45,14 @@ impl SumatRustApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(spx(8.0, z))
                     .child(div().text_xs().text_color(t.muted_fg).child("Find:"))
                     .child(
                         div()
-                            .w(px(280.0))
-                            .h(px(26.0))
-                            .px(px(8.0))
-                            .rounded(px(4.0))
+                            .w(spx(280.0, z))
+                            .h(spx(26.0, z))
+                            .px(spx(8.0, z))
+                            .rounded(spx(4.0, z))
                             .bg(t.input_bg)
                             .border_1()
                             .border_color(t.accent)
@@ -62,8 +64,8 @@ impl SumatRustApp {
                             .when(is_empty, |el| {
                                 el.child(
                                     div()
-                                        .w(px(1.5))
-                                        .h(px(13.0))
+                                        .w(spx(1.5, z))
+                                        .h(spx(13.0, z))
                                         .bg(t.accent),
                                 )
                                 .child(
@@ -74,13 +76,13 @@ impl SumatRustApp {
                             })
                             .when(!is_empty, |el| {
                                 el.child(before)
-                                    .child(div().w(px(1.5)).h(px(13.0)).bg(t.accent))
+                                    .child(div().w(spx(1.5, z)).h(spx(13.0, z)).bg(t.accent))
                                     .child(after)
                             }),
                     )
                     .child(
                         div()
-                            .min_w(px(58.0))
+                            .min_w(spx(58.0, z))
                             .text_xs()
                             .text_color(t.muted_fg)
                             .child(SharedString::from(status)),
@@ -88,9 +90,9 @@ impl SumatRustApp {
                     .child(
                         div()
                             .id("find-prev")
-                            .h(px(24.0))
-                            .px(px(8.0))
-                            .rounded(px(4.0))
+                            .h(spx(24.0, z))
+                            .px(spx(8.0, z))
+                            .rounded(spx(4.0, z))
                             .bg(t.surface_elevated)
                             .flex()
                             .items_center()
@@ -104,16 +106,16 @@ impl SumatRustApp {
                                     this.prev_search_match(window, cx);
                                 }),
                             )
-                            .gap(px(4.0))
-                            .child(icons::icon(icons::CHEVRON_UP, px(14.0), t.chrome_fg))
+                            .gap(spx(4.0, z))
+                            .child(icons::icon(icons::CHEVRON_UP, spx(14.0, z), t.chrome_fg))
                             .child("Prev"),
                     )
                     .child(
                         div()
                             .id("find-next")
-                            .h(px(24.0))
-                            .px(px(8.0))
-                            .rounded(px(4.0))
+                            .h(spx(24.0, z))
+                            .px(spx(8.0, z))
+                            .rounded(spx(4.0, z))
                             .bg(t.surface_elevated)
                             .flex()
                             .items_center()
@@ -127,17 +129,17 @@ impl SumatRustApp {
                                     this.next_search_match(window, cx);
                                 }),
                             )
-                            .gap(px(4.0))
-                            .child(icons::icon(icons::CHEVRON_DOWN, px(14.0), t.chrome_fg))
+                            .gap(spx(4.0, z))
+                            .child(icons::icon(icons::CHEVRON_DOWN, spx(14.0, z), t.chrome_fg))
                             .child("Next"),
                     ),
             )
             .child(
                 div()
                     .id("find-close")
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .rounded(px(4.0))
+                    .w(spx(24.0, z))
+                    .h(spx(24.0, z))
+                    .rounded(spx(4.0, z))
                     .flex()
                     .items_center()
                     .justify_center()

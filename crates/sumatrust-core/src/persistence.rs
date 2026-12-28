@@ -56,6 +56,32 @@ pub struct AppSettings {
     pub override_english_font: bool,
     #[serde(default)]
     pub english_font: EnglishFont,
+    /// UI chrome zoom factor (1.0 = 100%). Independent of document page zoom.
+    /// Standalone and VSIX embed mode store this in separate settings files.
+    #[serde(default = "default_ui_zoom")]
+    pub ui_zoom: f32,
+}
+
+/// Smallest UI zoom (50%).
+pub const UI_ZOOM_MIN: f32 = 0.50;
+/// Largest UI zoom (200%).
+pub const UI_ZOOM_MAX: f32 = 2.00;
+/// UI zoom step used by the Settings minus / plus buttons (5%).
+pub const UI_ZOOM_STEP: f32 = 0.05;
+
+pub fn default_ui_zoom() -> f32 {
+    1.0
+}
+
+/// Clamps a UI zoom factor into UI_ZOOM_MIN..=UI_ZOOM_MAX.
+/// Non-finite values (NaN, +/-infinity) fall back to 100%.
+/// The result is rounded to the nearest 1% so repeated 5% steps stay exact.
+pub fn clamp_ui_zoom(z: f32) -> f32 {
+    if !z.is_finite() {
+        return default_ui_zoom();
+    }
+    let clamped = z.clamp(UI_ZOOM_MIN, UI_ZOOM_MAX);
+    (clamped * 100.0).round() / 100.0
 }
 
 fn default_accent() -> String {
@@ -72,6 +98,7 @@ impl Default for AppSettings {
             persian_font: PersianFont::Vazirmatn,
             override_english_font: false,
             english_font: EnglishFont::SegoeUI,
+            ui_zoom: default_ui_zoom(),
         }
     }
 }
@@ -93,7 +120,9 @@ impl SettingsStore {
         let Ok(text) = fs::read_to_string(&self.path) else {
             return AppSettings::default();
         };
-        serde_json::from_str(&text).unwrap_or_default()
+        let mut settings: AppSettings = serde_json::from_str(&text).unwrap_or_default();
+        settings.ui_zoom = clamp_ui_zoom(settings.ui_zoom);
+        settings
     }
 
     pub fn save(&self, settings: &AppSettings) -> std::io::Result<()> {
@@ -271,5 +300,58 @@ mod tests {
         assert_ne!(def, emb);
         assert!(emb.ends_with("embedded"));
         assert!(emb.starts_with(&def));
+    }
+
+    #[test]
+    fn ui_zoom_defaults_to_one_including_legacy_json() {
+        assert_eq!(AppSettings::default().ui_zoom, 1.0);
+        let legacy: AppSettings =
+            serde_json::from_str(r##"{"accent_color":"#3574C7","page_theme":"Original"}"##).unwrap();
+        assert_eq!(legacy.ui_zoom, 1.0);
+        let empty: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.ui_zoom, 1.0);
+    }
+
+    #[test]
+    fn ui_zoom_round_trips_through_settings_file() {
+        let dir = temp_dir("ui_zoom");
+        let store = SettingsStore::new(&dir);
+        let updated = AppSettings {
+            ui_zoom: 1.25,
+            ..AppSettings::default()
+        };
+        store.save(&updated).unwrap();
+        assert_eq!(store.load().ui_zoom, 1.25);
+        assert_eq!(store.load(), updated);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ui_zoom_load_clamps_out_of_range_values() {
+        let dir = temp_dir("ui_zoom_clamp");
+        let store = SettingsStore::new(&dir);
+        let path = dir.join("settings.json");
+        fs::write(&path, r#"{"ui_zoom": 9.0}"#).unwrap();
+        assert_eq!(store.load().ui_zoom, UI_ZOOM_MAX);
+        fs::write(&path, r#"{"ui_zoom": 0.1}"#).unwrap();
+        assert_eq!(store.load().ui_zoom, UI_ZOOM_MIN);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clamp_ui_zoom_handles_bounds_steps_and_nan() {
+        assert_eq!(UI_ZOOM_MIN, 0.50);
+        assert_eq!(UI_ZOOM_MAX, 2.00);
+        assert_eq!(UI_ZOOM_STEP, 0.05);
+        assert_eq!(clamp_ui_zoom(1.0), 1.0);
+        assert_eq!(clamp_ui_zoom(0.50), 0.50);
+        assert_eq!(clamp_ui_zoom(2.00), 2.00);
+        assert_eq!(clamp_ui_zoom(0.2), 0.50);
+        assert_eq!(clamp_ui_zoom(3.5), 2.00);
+        assert_eq!(clamp_ui_zoom(f32::NAN), 1.0);
+        assert_eq!(clamp_ui_zoom(f32::INFINITY), 1.0);
+        assert_eq!(clamp_ui_zoom(f32::NEG_INFINITY), 1.0);
+        assert_eq!(clamp_ui_zoom(1.0 + UI_ZOOM_STEP), 1.05);
+        assert_eq!(clamp_ui_zoom(1.234), 1.23);
     }
 }

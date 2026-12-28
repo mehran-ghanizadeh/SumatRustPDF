@@ -1,7 +1,8 @@
+use crate::spx;
 use crate::app::SumatRustApp;
 use crate::icons;
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
+    div, prelude::*, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
     WindowControlArea,
 };
 
@@ -16,16 +17,17 @@ impl SumatRustApp {
         let is_maximized = window.is_maximized();
         let is_embedded = self.is_embedded();
         let hamburger_open = self.hamburger_open;
+        let z = self.ui_zoom();
 
         let mut tab_strip = div()
             .flex_1()
             .h_full()
             .flex()
-            .gap(px(2.0))
+            .gap(spx(2.0, z))
             .overflow_hidden()
             // Tabs sit on the bottom edge; with no tabs the brand text is centered instead.
             .when(!self.tabs.is_empty(), |el| {
-                el.items_end().pt(px(4.0)).px(px(4.0))
+                el.items_end().pt(spx(4.0, z)).px(spx(4.0, z))
             })
             .when(self.tabs.is_empty(), |el| el.items_center());
 
@@ -42,17 +44,17 @@ impl SumatRustApp {
             tab_strip = tab_strip.child(
                 div()
                     .id(("tab", tab.id))
-                    .h(px(30.0))
-                    .max_w(px(220.0))
-                    .min_w(px(96.0))
-                    .px(px(10.0))
-                    .rounded_t(px(4.0))
+                    .h(spx(30.0, z))
+                    .max_w(spx(220.0, z))
+                    .min_w(spx(96.0, z))
+                    .px(spx(10.0, z))
+                    .rounded_t(spx(4.0, z))
                     .bg(tab_bg)
                     .text_color(tab_fg)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(6.0))
+                    .gap(spx(6.0, z))
                     .cursor_pointer()
                     .when(!is_active, |el| el.hover(move |s| s.bg(t.hover_bg)))
                     .on_mouse_down(
@@ -79,9 +81,9 @@ impl SumatRustApp {
                     .child(
                         div()
                             .id(("tab-close", tab.id))
-                            .w(px(18.0))
-                            .h(px(18.0))
-                            .rounded(px(3.0))
+                            .w(spx(18.0, z))
+                            .h(spx(18.0, z))
+                            .rounded(spx(3.0, z))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -104,19 +106,19 @@ impl SumatRustApp {
             div()
                 .flex_1()
                 .h_full()
-                .min_w(px(48.0))
+                .min_w(spx(48.0, z))
                 .when(!is_embedded, |el| el.window_control_area(WindowControlArea::Drag))
                 .flex()
                 .items_center()
-                .when(!self.tabs.is_empty(), |el| el.px(px(10.0)))
+                .when(!self.tabs.is_empty(), |el| el.px(spx(10.0, z)))
                 // Brand text sits snug beside the hamburger button.
-                .when(self.tabs.is_empty(), |el| el.pl(px(6.0)).pr(px(10.0)))
+                .when(self.tabs.is_empty(), |el| el.pl(spx(6.0, z)).pr(spx(10.0, z)))
                 .when(self.tabs.is_empty(), |el| {
                     el.child(
                         div()
                             .flex()
                             .items_center()
-                            .text_size(px(16.0))
+                            .text_size(spx(16.0, z))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(div().text_color(t.chrome_fg).child("Sumat"))
                             .child(div().text_color(t.accent).child("Rust"))
@@ -126,7 +128,7 @@ impl SumatRustApp {
         );
 
         let bar = div()
-            .h(px(36.0))
+            .h(spx(36.0, z))
             .w_full()
             .bg(t.title_bg)
             .flex()
@@ -136,7 +138,7 @@ impl SumatRustApp {
             .child(
                 div()
                     .id("titlebar-hamburger")
-                    .w(px(40.0))
+                    .w(spx(40.0, z))
                     .h_full()
                     .flex()
                     .items_center()
@@ -165,13 +167,13 @@ impl SumatRustApp {
                     .child(
                         div()
                             .id("caption-commands")
-                            .h(px(24.0))
-                            .px(px(8.0))
-                            .mr(px(4.0))
-                            .rounded(px(4.0))
+                            .h(spx(24.0, z))
+                            .px(spx(8.0, z))
+                            .mr(spx(4.0, z))
+                            .rounded(spx(4.0, z))
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(spx(6.0, z))
                             .cursor_pointer()
                             .text_xs()
                             .text_color(t.muted_fg)
@@ -186,9 +188,9 @@ impl SumatRustApp {
                             .child("Commands")
                             .child(
                                 div()
-                                    .px(px(4.0))
-                                    .py(px(1.0))
-                                    .rounded(px(3.0))
+                                    .px(spx(4.0, z))
+                                    .py(spx(1.0, z))
+                                    .rounded(spx(3.0, z))
                                     .bg(t.surface_elevated)
                                     .text_color(t.chrome_fg)
                                     .child("Ctrl+K"),
@@ -197,7 +199,7 @@ impl SumatRustApp {
                     .child(
                         div()
                             .id("caption-about")
-                            .w(px(38.0))
+                            .w(spx(38.0, z))
                             .h_full()
                             .flex()
                             .items_center()
@@ -214,13 +216,13 @@ impl SumatRustApp {
                                     cx.notify();
                                 }),
                             )
-                            .child(icons::icon(icons::INFO_SQUARE, px(15.0), t.chrome_fg)),
+                            .child(icons::icon(icons::INFO_SQUARE, spx(15.0, z), t.chrome_fg)),
                     )
                     .when(!is_embedded, |el| {
                         el.child(
                             div()
                                 .id("caption-min")
-                            .w(px(42.0))
+                            .w(spx(42.0, z))
                             .h_full()
                             .window_control_area(WindowControlArea::Min)
                             .flex()
@@ -236,12 +238,12 @@ impl SumatRustApp {
                                     window.minimize_window();
                                 }),
                             )
-                            .child(icons::icon(icons::WINDOW_MINIMIZE, px(16.0), t.chrome_fg)),
+                            .child(icons::icon(icons::WINDOW_MINIMIZE, spx(16.0, z), t.chrome_fg)),
                     )
                     .child(
                         div()
                             .id("caption-max")
-                            .w(px(42.0))
+                            .w(spx(42.0, z))
                             .h_full()
                             .window_control_area(WindowControlArea::Max)
                             .flex()
@@ -263,14 +265,14 @@ impl SumatRustApp {
                                 } else {
                                     icons::WINDOW_MAXIMIZE
                                 },
-                                px(16.0),
+                                spx(16.0, z),
                                 t.chrome_fg,
                             )),
                     )
                     .child(
                         div()
                             .id("caption-close")
-                            .w(px(44.0))
+                            .w(spx(44.0, z))
                             .h_full()
                             .window_control_area(WindowControlArea::Close)
                             .flex()
@@ -287,15 +289,15 @@ impl SumatRustApp {
                                     window.remove_window();
                                 }),
                             )
-                            .child(icons::icon(icons::WINDOW_CLOSE, px(16.0), t.chrome_fg)),
+                            .child(icons::icon(icons::WINDOW_CLOSE, spx(16.0, z), t.chrome_fg)),
                         )
                     }),
             );
 
         let accent_line = if !self.tabs.is_empty() {
-            div().h(px(2.0)).w_full().bg(t.accent)
+            div().h(spx(2.0, z)).w_full().bg(t.accent)
         } else {
-            div().h(px(1.0)).w_full().bg(t.hairline)
+            div().h(spx(1.0, z)).w_full().bg(t.hairline)
         };
 
         div()

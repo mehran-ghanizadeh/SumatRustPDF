@@ -1,3 +1,4 @@
+use crate::spx;
 use crate::app::SumatRustApp;
 use crate::tabs::PageRenderKey;
 use gpui::{
@@ -454,23 +455,25 @@ impl SumatRustApp {
 
     fn render_empty_state(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
+        let z = self.ui_zoom();
         let recents: Vec<String> = self.recent_files.iter().take(8).cloned().collect();
 
         let mut card = div()
-            .w(px(480.0))
-            .p(px(28.0))
-            .rounded(px(10.0))
+            .w(spx(480.0, z))
+            .max_w_full()
+            .p(spx(28.0, z))
+            .rounded(spx(10.0, z))
             .bg(t.panel_bg)
             .border_1()
             .border_color(t.hairline)
             .flex()
             .flex_col()
-            .gap(px(18.0))
+            .gap(spx(18.0, z))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap(spx(4.0, z))
                     .child(
                         div()
                             .text_xl()
@@ -488,14 +491,15 @@ impl SumatRustApp {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(spx(10.0, z))
                     .child(
                         div()
                             .id("empty-open-btn")
-                            .h(px(34.0))
-                            .px(px(16.0))
-                            .rounded(px(6.0))
+                            .h(spx(34.0, z))
+                            .px(spx(16.0, z))
+                            .rounded(spx(6.0, z))
                             .bg(t.accent)
                             .text_color(t.accent_fg)
                             .flex()
@@ -515,9 +519,9 @@ impl SumatRustApp {
                     .child(
                         div()
                             .id("empty-palette-btn")
-                            .h(px(34.0))
-                            .px(px(14.0))
-                            .rounded(px(6.0))
+                            .h(spx(34.0, z))
+                            .px(spx(14.0, z))
+                            .rounded(spx(6.0, z))
                             .bg(t.surface_elevated)
                             .border_1()
                             .border_color(t.hairline)
@@ -542,8 +546,8 @@ impl SumatRustApp {
             let mut recent_list = div()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
-                .pt(px(8.0))
+                .gap(spx(4.0, z))
+                .pt(spx(8.0, z))
                 .border_t_1()
                 .border_color(t.hairline)
                 .child(
@@ -551,7 +555,7 @@ impl SumatRustApp {
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.muted_fg)
-                        .pb(px(4.0))
+                        .pb(spx(4.0, z))
                         .child("Recent Documents"),
                 );
 
@@ -571,12 +575,12 @@ impl SumatRustApp {
                 recent_list = recent_list.child(
                     div()
                         .id(("empty-recent", idx))
-                        .px(px(10.0))
-                        .py(px(6.0))
-                        .rounded(px(5.0))
+                        .px(spx(10.0, z))
+                        .py(spx(6.0, z))
+                        .rounded(spx(5.0, z))
                         .flex()
                         .flex_col()
-                        .gap(px(1.0))
+                        .gap(spx(1.0, z))
                         .cursor_pointer()
                         .hover(move |s| s.bg(t.hover_bg))
                         .on_mouse_down(
@@ -615,7 +619,7 @@ impl SumatRustApp {
             .flex()
             .items_center()
             .justify_center()
-            .p(px(24.0))
+            .p(spx(24.0, z))
             .child(card)
             .into_any_element()
     }
