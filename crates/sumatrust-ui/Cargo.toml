@@ -10,4 +10,5 @@ sumatrust-engine = { workspace = true }
 sumatrust-win = { workspace = true }
 gpui = { workspace = true }
 image = { workspace = true }
+raw-window-handle = "0.6"
 rfd = { workspace = true }

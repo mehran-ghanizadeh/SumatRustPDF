@@ -403,11 +403,13 @@ impl SumatRustApp {
             );
         }
 
+        let is_embedded = self.is_embedded();
         let appearance_pane = div()
             .flex()
             .flex_col()
             .gap(px(18.0))
-            .child({
+            .when(!is_embedded, |el| {
+                el.child({
                 use sumatrust_core::persistence::AppTheme;
                 let current_app_theme = self.settings.app_theme;
                 let theme_pill = |id: &'static str, label: &'static str, value: AppTheme| {
@@ -472,6 +474,7 @@ impl SumatRustApp {
                     )
                     .child(accent_row),
             )
+            })
             .child(
                 div()
                     .flex()

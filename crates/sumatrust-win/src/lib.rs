@@ -3,7 +3,9 @@
 //! (HKCU / Local\ namespace) and needs no administrator privileges.
 
 pub mod app_id;
+pub mod embed;
 pub mod file_assoc;
+pub mod ipc;
 pub mod jump_list;
 pub mod print;
 pub mod single_instance;

@@ -14,6 +14,7 @@ impl SumatRustApp {
         let t = self.theme;
         let active_idx = self.active_tab;
         let is_maximized = window.is_maximized();
+        let is_embedded = self.is_embedded();
         let hamburger_open = self.hamburger_open;
 
         let mut tab_strip = div()
@@ -98,13 +99,13 @@ impl SumatRustApp {
             );
         }
 
-        // Remaining draggable area in the titlebar
+        // Remaining draggable area in the titlebar (non-draggable when embedded in Visual Studio)
         tab_strip = tab_strip.child(
             div()
                 .flex_1()
                 .h_full()
                 .min_w(px(48.0))
-                .window_control_area(WindowControlArea::Drag)
+                .when(!is_embedded, |el| el.window_control_area(WindowControlArea::Drag))
                 .flex()
                 .items_center()
                 .when(!self.tabs.is_empty(), |el| el.px(px(10.0)))
@@ -215,9 +216,10 @@ impl SumatRustApp {
                             )
                             .child(icons::icon(icons::INFO_SQUARE, px(15.0), t.chrome_fg)),
                     )
-                    .child(
-                        div()
-                            .id("caption-min")
+                    .when(!is_embedded, |el| {
+                        el.child(
+                            div()
+                                .id("caption-min")
                             .w(px(42.0))
                             .h_full()
                             .window_control_area(WindowControlArea::Min)
@@ -286,7 +288,8 @@ impl SumatRustApp {
                                 }),
                             )
                             .child(icons::icon(icons::WINDOW_CLOSE, px(16.0), t.chrome_fg)),
-                    ),
+                        )
+                    }),
             );
 
         let accent_line = if !self.tabs.is_empty() {

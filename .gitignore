@@ -3,3 +3,11 @@ Cargo.lock
 *.log
 *.pdb
 .cargo/config.toml
+vsix/**/bin/
+vsix/**/obj/
+vsix/**/.vs/
+vsix/**/packages/
+vsix/**/App/SumatRustPDF.exe
+*.vsix
+!vsix/SumatRustPDF.Vsix/
+*.user

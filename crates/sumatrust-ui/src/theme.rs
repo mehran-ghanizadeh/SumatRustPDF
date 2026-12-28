@@ -122,6 +122,64 @@ impl Theme {
             is_dark: true,
         }
     }
+
+    /// Builds a Visual Studio-integrated chrome palette from VSColorTheme hex colors.
+    /// Automatically derives light/dark mode from the background luminance.
+    pub fn from_vs_theme(bg_hex: &str, fg_hex: &str, accent_hex: &str) -> Self {
+        let bg_rgb = Rgb::from_hex(bg_hex).unwrap_or(Rgb::new(0x25, 0x25, 0x26));
+        let fg_rgb = Rgb::from_hex(fg_hex).unwrap_or(Rgb::new(0xF1, 0xF1, 0xF1));
+        let accent_rgb = Rgb::from_hex(accent_hex).unwrap_or(Rgb::new(0x00, 0x7A, 0xCC));
+
+        let bg_u32 = bg_rgb.to_u32();
+        let fg_u32 = fg_rgb.to_u32();
+        let accent_u32 = accent_rgb.to_u32();
+        let is_dark = relative_luminance(bg_u32) < 0.5;
+        let accent_fg_u32 = accent_rgb.contrast_fg().to_u32();
+
+        Self {
+            title_bg: rgb(bg_u32).into(),
+            window_bg: rgb(bg_u32).into(),
+            desk_bg: rgb(blend_rgb(bg_u32, 0x000000, if is_dark { 0.14 } else { 0.08 })).into(),
+            sidebar_bg: rgb(blend_rgb(bg_u32, fg_u32, if is_dark { 0.03 } else { 0.02 })).into(),
+            panel_bg: rgb(blend_rgb(bg_u32, fg_u32, if is_dark { 0.04 } else { 0.03 })).into(),
+            input_bg: rgb(blend_rgb(bg_u32, fg_u32, if is_dark { 0.08 } else { 0.04 })).into(),
+            surface_elevated: rgb(blend_rgb(bg_u32, fg_u32, if is_dark { 0.10 } else { 0.06 })).into(),
+            hairline: rgb(blend_rgb(bg_u32, fg_u32, 0.18)).into(),
+            page_border: rgb(blend_rgb(bg_u32, fg_u32, 0.22)).into(),
+            chrome_fg: rgb(fg_u32).into(),
+            muted_fg: rgb(blend_rgb(fg_u32, bg_u32, 0.35)).into(),
+            tab_inactive_bg: rgb(blend_rgb(bg_u32, fg_u32, if is_dark { 0.06 } else { 0.04 })).into(),
+            hover_bg: rgb(blend_rgb(bg_u32, fg_u32, 0.12)).into(),
+            danger: rgb(0xC0504D).into(),
+            highlight_bg: rgba(0xF5D04266).into(),
+            highlight_active_bg: rgba(0xFF9422AA).into(),
+            backdrop: rgba(if is_dark { 0x00000088 } else { 0x00000055 }).into(),
+            accent: rgb(accent_u32).into(),
+            accent_fg: rgb(accent_fg_u32).into(),
+            is_dark,
+        }
+    }
+}
+
+fn blend_rgb(a: u32, b: u32, t: f64) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ar = ((a >> 16) & 0xFF) as f64;
+    let ag = ((a >> 8) & 0xFF) as f64;
+    let ab = (a & 0xFF) as f64;
+    let br = ((b >> 16) & 0xFF) as f64;
+    let bg = ((b >> 8) & 0xFF) as f64;
+    let bb = (b & 0xFF) as f64;
+    let r = (ar + (br - ar) * t).round().clamp(0.0, 255.0) as u32;
+    let g = (ag + (bg - ag) * t).round().clamp(0.0, 255.0) as u32;
+    let bl = (ab + (bb - ab) * t).round().clamp(0.0, 255.0) as u32;
+    (r << 16) | (g << 8) | bl
+}
+
+fn relative_luminance(rgb_val: u32) -> f64 {
+    let r = ((rgb_val >> 16) & 0xFF) as f64;
+    let g = ((rgb_val >> 8) & 0xFF) as f64;
+    let b = (rgb_val & 0xFF) as f64;
+    (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
 }
 
 impl Theme {
@@ -174,6 +232,16 @@ mod tests {
         let light = Theme::adapt_accent_for_theme(base, AppTheme::Light);
         assert!((dark.l - (base.l + 0.07)).abs() < 1e-5);
         assert!((light.l - (base.l - 0.08)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn from_vs_theme_derives_dark_and_light_from_bg_luminance() {
+        let dark = Theme::from_vs_theme("#1E1E1E", "#F1F1F1", "#007ACC");
+        assert!(dark.is_dark);
+        let light = Theme::from_vs_theme("#F5F5F5", "#1E1E1E", "#005A9E");
+        assert!(!light.is_dark);
+        let fallback = Theme::from_vs_theme("invalid", "bad", "nope");
+        assert!(fallback.is_dark);
     }
 
     #[test]

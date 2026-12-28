@@ -92,6 +92,24 @@ SumatRustPDF.exe [options] [file ...]
 
    The executable is written to `target\release\SumatRustPDF.exe` (or to your configured `target-dir`).
 
+## Visual Studio Extension (VSIX)
+
+SumatRustPDF can also run inside Visual Studio 2022 and Visual Studio 18 Insiders (`[17.0,19.0)`, `amd64`) as a dockable tool window (**View → SumatRustPDF** or **View → Other Windows → SumatRustPDF**):
+
+- **Live Visual Studio theme sync:** automatically matches Visual Studio's active theme colors (`bg`, `fg`, `accent`) at launch and updates live over Named Pipe IPC whenever Visual Studio's theme changes. Standalone Theme and Accent controls are hidden in Settings while embedded.
+- **Isolated storage:** embedded instances keep their settings, recent files, and reading sessions under `%APPDATA%\SumatRustPDF\embedded\` and never collide with standalone `SumatRustPDF.exe` instances.
+- **Per-user install:** double-click `SumatRustPDF.vsix` from [GitHub Releases](https://github.com/mehran-ghanizadeh/SumatRustPDF/releases) — no administrator rights required.
+
+### Building the VSIX
+
+```powershell
+cargo build --release
+copy target\release\SumatRustPDF.exe vsix\SumatRustPDF.Vsix\App\SumatRustPDF.exe
+& "C:\Program Files\Microsoft Visual Studio\18\Insiders\MSBuild\Current\Bin\MSBuild.exe" vsix\SumatRustPDF.Vsix\SumatRustPDF.Vsix.csproj /restore /p:Configuration=Release
+```
+
+The packaged extension is written to `vsix\SumatRustPDF.Vsix\bin\Release\net472\SumatRustPDF.Vsix.vsix`.
+
 ## Workspace crates
 
 | Crate | Purpose |

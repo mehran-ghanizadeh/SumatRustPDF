@@ -19,6 +19,20 @@ pub fn app_data_dir() -> PathBuf {
     PathBuf::from("SumatRustPDF-data")
 }
 
+/// Returns the isolated data directory used by Visual Studio VSIX `--embed` instances.
+pub fn embedded_app_data_dir() -> PathBuf {
+    app_data_dir().join("embedded")
+}
+
+/// Returns the persistence directory for standalone (`embedded == false`) or VSIX embedded mode.
+pub fn storage_dir_for(embedded: bool) -> PathBuf {
+    if embedded {
+        embedded_app_data_dir()
+    } else {
+        app_data_dir()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum AppTheme {
     #[default]
@@ -248,5 +262,14 @@ mod tests {
         assert_eq!(legacy.app_theme, AppTheme::Dark);
         let empty: AppSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(empty.app_theme, AppTheme::Dark);
+    }
+
+    #[test]
+    fn embedded_storage_dir_is_isolated_from_default() {
+        let def = storage_dir_for(false);
+        let emb = storage_dir_for(true);
+        assert_ne!(def, emb);
+        assert!(emb.ends_with("embedded"));
+        assert!(emb.starts_with(&def));
     }
 }

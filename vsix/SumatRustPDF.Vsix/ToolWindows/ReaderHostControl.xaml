@@ -1,0 +1,28 @@
+<UserControl x:Class="SumatRustPDF.Vsix.ToolWindows.ReaderHostControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vsui="clr-namespace:Microsoft.VisualStudio.PlatformUI;assembly=Microsoft.VisualStudio.Shell.15.0"
+             Background="{DynamicResource {x:Static vsui:EnvironmentColors.ToolWindowBackgroundBrushKey}}">
+    <Grid>
+        <ContentControl x:Name="HostSlot" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+
+        <Border x:Name="StatusOverlay"
+                Visibility="Collapsed"
+                Background="{DynamicResource {x:Static vsui:EnvironmentColors.ToolWindowBackgroundBrushKey}}"
+                Padding="20">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock x:Name="StatusText"
+                           Text="SumatRustPDF stopped."
+                           Foreground="{DynamicResource {x:Static vsui:EnvironmentColors.ToolWindowTextBrushKey}}"
+                           FontSize="13"
+                           HorizontalAlignment="Center"
+                           Margin="0,0,0,12" />
+                <Button x:Name="RelaunchButton"
+                        Content="Relaunch SumatRustPDF"
+                        Padding="14,6"
+                        HorizontalAlignment="Center"
+                        Click="OnRelaunchClick" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

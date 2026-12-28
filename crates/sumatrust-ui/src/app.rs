@@ -11,11 +11,14 @@ use gpui::{
 use image::{Frame, RgbaImage};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
+use sumatrust_core::cli::EmbedConfig;
 use sumatrust_core::model::{RenderMode, Rotation, SearchMatch, ViewMode, ViewState, ZoomMode};
 use sumatrust_core::persistence::{
-    app_data_dir, AppSettings, RecentFilesService, SessionService, SettingsStore,
+    storage_dir_for, AppSettings, RecentFilesService, SessionService, SettingsStore,
 };
 use sumatrust_engine::{DocEngine, EngineError, RenderRequest};
+use sumatrust_win::ipc::{IpcClient, IpcCommand, IpcOutbound};
 
 actions!(
     sumatrust,
@@ -90,25 +93,60 @@ pub struct SumatRustApp {
     pub(crate) assoc_registered: bool,
     pub(crate) assoc_status: Option<String>,
     pub(crate) printing: bool,
+    pub(crate) embed: EmbedConfig,
+    pub(crate) ipc: Option<IpcClient>,
+    pub(crate) own_hwnd: Option<isize>,
+    pub(crate) last_reported_title: String,
+}
+
+fn hwnd_from_window(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
 }
 
 impl SumatRustApp {
+    pub(crate) fn is_embedded(&self) -> bool {
+        self.embed.is_embedded()
+    }
+
     pub fn new(
         engine: Arc<dyn DocEngine>,
         initial_file: Option<&Path>,
+        embed: EmbedConfig,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let data_dir = app_data_dir();
+        let is_embedded = embed.is_embedded();
+        let data_dir = storage_dir_for(is_embedded);
         let settings_store = SettingsStore::new(&data_dir);
         let recent_service = RecentFilesService::new(&data_dir, RecentFilesService::DEFAULT_MAX);
         let session_service = SessionService::new(&data_dir);
 
         let settings = settings_store.load();
-        let theme = Theme::build(settings.app_theme, &settings.accent_color);
+        let theme = if is_embedded {
+            let (bg, fg, accent) = embed.vs_theme_colors();
+            Theme::from_vs_theme(bg, fg, accent)
+        } else {
+            Theme::build(settings.app_theme, &settings.accent_color)
+        };
         let recent_files = recent_service.get();
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+
+        let own_hwnd = hwnd_from_window(window).map(|hwnd| {
+            if let Some(parent) = embed.parent_hwnd {
+                sumatrust_win::embed::reparent_into_container(hwnd, parent);
+            }
+            hwnd
+        });
+        let ipc = embed.ipc_pipe.as_deref().and_then(IpcClient::connect);
+        if let Some(ref client) = ipc {
+            client.send(&IpcOutbound::Ready);
+        }
 
         let mut app = Self {
             engine,
@@ -146,15 +184,97 @@ impl SumatRustApp {
             assoc_registered: sumatrust_win::file_assoc::is_registered(),
             assoc_status: None,
             printing: false,
+            embed,
+            ipc,
+            own_hwnd,
+            last_reported_title: String::new(),
         };
         app.engine.set_reflow_fonts(app.reflow_font_settings());
-        sumatrust_win::jump_list::rebuild(app.recent_files.clone());
+        if !is_embedded {
+            sumatrust_win::jump_list::rebuild(app.recent_files.clone());
+        }
+
+        if app.ipc.is_some() {
+            let window_handle = window.window_handle();
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let updated = window_handle.update(cx, |_view, window, cx| {
+                    let _ = this.update(cx, |app, cx| {
+                        app.drain_ipc_commands(window, cx);
+                    });
+                });
+                if updated.is_err() {
+                    break;
+                }
+            })
+            .detach();
+        }
 
         if let Some(path) = initial_file {
             app.open_path(path, None, window, cx);
         }
 
         app
+    }
+
+    pub(crate) fn notify_ipc_title(&mut self) {
+        let Some(ref ipc) = self.ipc else {
+            return;
+        };
+        let title = self
+            .active_tab()
+            .map(|t| t.title.clone())
+            .unwrap_or_default();
+        if title != self.last_reported_title {
+            self.last_reported_title = title.clone();
+            ipc.send(&IpcOutbound::TitleChanged { title });
+        }
+    }
+
+    fn drain_ipc_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut cmds = Vec::new();
+        if let Some(ref ipc) = self.ipc {
+            while let Some(cmd) = ipc.try_recv() {
+                cmds.push(cmd);
+            }
+        }
+        if cmds.is_empty() {
+            return;
+        }
+        let mut dirty = false;
+        for cmd in cmds {
+            match cmd {
+                IpcCommand::SetTheme { bg, fg, accent } => {
+                    self.theme = Theme::from_vs_theme(&bg, &fg, &accent);
+                    dirty = true;
+                }
+                IpcCommand::Resize { width, height } => {
+                    if let Some(hwnd) = self.own_hwnd {
+                        sumatrust_win::embed::resize_hwnd(hwnd, width, height);
+                    }
+                }
+                IpcCommand::Focus => {
+                    if let Some(hwnd) = self.own_hwnd {
+                        sumatrust_win::embed::focus_hwnd(hwnd);
+                    }
+                    window.focus(&self.focus_handle, cx);
+                }
+                IpcCommand::OpenFile { path } => {
+                    self.open_path(Path::new(&path), None, window, cx);
+                    dirty = true;
+                }
+                IpcCommand::Shutdown => {
+                    self.save_all_sessions();
+                    cx.quit();
+                    return;
+                }
+            }
+        }
+        if dirty {
+            cx.notify();
+        }
     }
 
     pub(crate) fn active_tab(&self) -> Option<&DocumentTab> {
@@ -316,6 +436,7 @@ impl SumatRustApp {
         if let Some(tab) = self.active_tab() {
             window.set_window_title(&format!("{} — SumatRustPDF", tab.title));
         }
+        self.notify_ipc_title();
     }
 
     fn open_path_no_window(
@@ -408,6 +529,7 @@ impl SumatRustApp {
         if let Some(tab) = self.active_tab() {
             window.set_window_title(&format!("{} — SumatRustPDF", tab.title));
         }
+        self.notify_ipc_title();
         cx.notify();
     }
 
@@ -436,6 +558,7 @@ impl SumatRustApp {
                 window.set_window_title(&format!("{} — SumatRustPDF", tab.title));
             }
         }
+        self.notify_ipc_title();
         cx.notify();
     }
 
@@ -675,6 +798,9 @@ impl SumatRustApp {
     }
 
     pub(crate) fn set_accent_color(&mut self, hex: &str, cx: &mut Context<Self>) {
+        if self.is_embedded() {
+            return;
+        }
         self.settings.accent_color = hex.to_string();
         self.theme = Theme::build(self.settings.app_theme, hex);
         let _ = self.settings_store.save(&self.settings);
@@ -682,7 +808,7 @@ impl SumatRustApp {
     }
 
     pub(crate) fn set_app_theme(&mut self, theme: sumatrust_core::persistence::AppTheme, cx: &mut Context<Self>) {
-        if self.settings.app_theme == theme {
+        if self.is_embedded() || self.settings.app_theme == theme {
             return;
         }
         self.settings.app_theme = theme;

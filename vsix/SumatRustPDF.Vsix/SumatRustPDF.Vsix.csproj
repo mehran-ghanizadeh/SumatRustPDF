@@ -1,0 +1,102 @@
+<Project>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <RootNamespace>SumatRustPDF.Vsix</RootNamespace>
+    <AssemblyName>SumatRustPDF.Vsix</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <UseWPF>true</UseWPF>
+
+    <GeneratePkgDefFile>true</GeneratePkgDefFile>
+    <RegisterWithCodebase>true</RegisterWithCodebase>
+    <CreateVsixContainer>true</CreateVsixContainer>
+    <DeployExtension>false</DeployExtension>
+    <IncludeAssemblyInVSIXContainer>true</IncludeAssemblyInVSIXContainer>
+    <IncludeDebugSymbolsInVSIXContainer>false</IncludeDebugSymbolsInVSIXContainer>
+    <IncludeDebugSymbolsInLocalVSIXDeployment>false</IncludeDebugSymbolsInLocalVSIXDeployment>
+    <CopyBuildOutputToOutputDirectory>true</CopyBuildOutputToOutputDirectory>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <NoWarn>$(NoWarn);VSSDK007</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.*" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.*" PrivateAssets="all" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Design" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="source.extension.vsixmanifest">
+      <SubType>Designer</SubType>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <VSCTCompile Include="SumatRustPDF.Vsix.vsct">
+      <ResourceName>Menus.ctmenu</ResourceName>
+    </VSCTCompile>
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Update="VSPackage.resx">
+      <MergeWithCTO>true</MergeWithCTO>
+      <Generator></Generator>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove="Resources\*.png" />
+    <None Remove="sumatrustpdf.imagemanifest" />
+    <None Remove="App\SumatRustPDF.exe" />
+
+    <Resource Include="Resources\sumatrustpdf-16.png" />
+    <Resource Include="Resources\sumatrustpdf-20.png" />
+    <Resource Include="Resources\sumatrustpdf-24.png" />
+    <Resource Include="Resources\sumatrustpdf-32.png" />
+    <Resource Include="Resources\sumatrustpdf-48.png" />
+
+    <Content Include="Resources\sumatrustpdf-128.png">
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <VSIXSubPath>Resources</VSIXSubPath>
+    </Content>
+    <Content Include="Resources\sumatrustpdf-256.png">
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <VSIXSubPath>Resources</VSIXSubPath>
+    </Content>
+
+    <Content Include="sumatrustpdf.imagemanifest">
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+  </ItemGroup>
+
+  <!-- Bundle the compiled single-file SumatRustPDF.exe inside App\ in the .vsix package -->
+  <PropertyGroup>
+    <SumatRustPDFExePath Condition="'$(SumatRustPDFExePath)' == '' and Exists('$(MSBuildProjectDirectory)\App\SumatRustPDF.exe')">$(MSBuildProjectDirectory)\App\SumatRustPDF.exe</SumatRustPDFExePath>
+    <SumatRustPDFExePath Condition="'$(SumatRustPDFExePath)' == ''">$(MSBuildProjectDirectory)\..\..\target\release\SumatRustPDF.exe</SumatRustPDFExePath>
+  </PropertyGroup>
+
+  <Target Name="IncludeSumatRustPDFPayload" BeforeTargets="GetVsixSourceItems">
+    <Error Condition="!Exists('$(SumatRustPDFExePath)')" Text="SumatRustPDF.exe not found at '$(SumatRustPDFExePath)'. Run 'cargo build --release' first or pass /p:SumatRustPDFExePath=..." />
+    <ItemGroup>
+      <VSIXSourceItem Include="$(SumatRustPDFExePath)">
+        <VSIXSubPath>App</VSIXSubPath>
+      </VSIXSourceItem>
+    </ItemGroup>
+  </Target>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+  <!-- VSSDK targets imported AFTER SDK targets so $(TargetPath) is set when VSSDK
+       property defaults evaluate. -->
+  <Import Project="$(PkgMicrosoft_VSSDK_BuildTools)\tools\vssdk\Microsoft.VsSDK.targets"
+          Condition="Exists('$(PkgMicrosoft_VSSDK_BuildTools)\tools\vssdk\Microsoft.VsSDK.targets')" />
+
+  <Target Name="VsixOnBuild" AfterTargets="Build"
+          DependsOnTargets="GeneratePkgDef;CopyPkgDef;CreateVsixContainer" />
+
+</Project>

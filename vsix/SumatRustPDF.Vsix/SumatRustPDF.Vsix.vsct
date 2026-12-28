@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+
+  <Extern href="stdidcmd.h" />
+  <Extern href="vsshlids.h" />
+
+  <Commands package="guidReaderPackage">
+
+    <Groups>
+      <Group guid="guidReaderCmdSet" id="ViewMenuGroup" priority="0x0600">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_MENU_VIEW" />
+      </Group>
+      <Group guid="guidReaderCmdSet" id="OtherWindowsGroup" priority="0x0100">
+        <Parent guid="guidSHLMainMenu" id="IDG_VS_WNDO_OTRWNDWS1" />
+      </Group>
+    </Groups>
+
+    <Buttons>
+      <Button guid="guidReaderCmdSet" id="cmdidShowReader" priority="0x0100" type="Button">
+        <Parent guid="guidReaderCmdSet" id="ViewMenuGroup" />
+        <Icon guid="guidImages" id="bmpReader" />
+        <CommandFlag>IconAndText</CommandFlag>
+        <Strings>
+          <ButtonText>SumatRustPDF</ButtonText>
+          <MenuText>&amp;SumatRustPDF</MenuText>
+        </Strings>
+      </Button>
+    </Buttons>
+
+    <Bitmaps>
+      <Bitmap guid="guidImages" href="Resources\sumatrustpdf-16.png" usedList="bmpReader" />
+    </Bitmaps>
+
+  </Commands>
+
+  <CommandPlacements>
+    <CommandPlacement guid="guidReaderCmdSet" id="cmdidShowReader" priority="0x0100">
+      <Parent guid="guidReaderCmdSet" id="OtherWindowsGroup" />
+    </CommandPlacement>
+  </CommandPlacements>
+
+  <Symbols>
+    <GuidSymbol name="guidReaderPackage" value="{6a19c5d1-dfcc-4fcb-9e35-001ebe509d5d}" />
+    <GuidSymbol name="guidReaderCmdSet" value="{46c437d1-ba73-4567-a270-d51c70920089}">
+      <IDSymbol name="ViewMenuGroup" value="0x1020" />
+      <IDSymbol name="OtherWindowsGroup" value="0x1021" />
+      <IDSymbol name="cmdidShowReader" value="0x0100" />
+    </GuidSymbol>
+    <GuidSymbol name="guidImages" value="{b7ffae45-aaf3-48d8-ba79-48891ad5a710}">
+      <IDSymbol name="bmpReader" value="1" />
+    </GuidSymbol>
+  </Symbols>
+
+</CommandTable>
