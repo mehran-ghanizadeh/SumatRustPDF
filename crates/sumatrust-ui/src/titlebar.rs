@@ -196,7 +196,8 @@ impl SumatRustApp {
                                     .child("Ctrl+K"),
                             ),
                     )
-                    .child(
+                    .when(crate::settings::show_titlebar_about(is_embedded), |el| {
+                      el.child(
                         div()
                             .id("caption-about")
                             .w(spx(38.0, z))
@@ -217,7 +218,8 @@ impl SumatRustApp {
                                 }),
                             )
                             .child(icons::icon(icons::INFO_SQUARE, spx(15.0, z), t.chrome_fg)),
-                    )
+                      )
+                    })
                     .when(!is_embedded, |el| {
                         el.child(
                             div()

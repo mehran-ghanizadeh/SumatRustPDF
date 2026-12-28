@@ -75,6 +75,8 @@ pub struct SumatRustApp {
     pub(crate) scrollbar_drag: Option<crate::viewport::ScrollbarDrag>,
     /// Window Y of the top edge of the reading desk, recorded during prepaint.
     pub(crate) viewport_origin_y: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Laid-out height of the main toolbar, recorded during prepaint (grows when it wraps).
+    pub(crate) toolbar_height: std::rc::Rc<std::cell::Cell<f32>>,
     pub(crate) hamburger_open: bool,
     pub(crate) zoom_menu_open: bool,
     pub(crate) settings_open: bool,
@@ -182,6 +184,7 @@ impl SumatRustApp {
             resizing_sidebar: false,
             scrollbar_drag: None,
             viewport_origin_y: std::rc::Rc::new(std::cell::Cell::new(0.0)),
+            toolbar_height: std::rc::Rc::new(std::cell::Cell::new(0.0)),
             hamburger_open: false,
             zoom_menu_open: false,
             settings_open: false,
@@ -332,6 +335,17 @@ impl SumatRustApp {
         )
     }
 
+    /// Toolbar height in unscaled (zoom = 1) pixels: the measured height divided by UI zoom,
+    /// falling back to the single-row height before the first prepaint.
+    pub(crate) fn toolbar_height_px(&self, z: f64) -> f64 {
+        let measured = self.toolbar_height.get() as f64;
+        if measured > 1.0 && z > 0.0 {
+            (measured / z).max(38.0)
+        } else {
+            38.0
+        }
+    }
+
     pub(crate) fn viewport_dimensions(&self, window: &Window) -> (f64, f64) {
         let win = window.viewport_size();
         let z = self.ui_zoom() as f64;
@@ -341,7 +355,8 @@ impl SumatRustApp {
             0.0
         };
         let accent = if self.tabs.is_empty() { 1.0 } else { 2.0 };
-        let top_chrome = (36.0 + accent + 38.0 + if self.find_open { 38.0 } else { 0.0 }) * z;
+        let top_chrome =
+            (36.0 + accent + self.toolbar_height_px(z) + if self.find_open { 38.0 } else { 0.0 }) * z;
         let vw = (f32::from(win.width) as f64 - sidebar_w).max(200.0);
         let vh = (f32::from(win.height) as f64 - top_chrome).max(200.0);
         (vw, vh)

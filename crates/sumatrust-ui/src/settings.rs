@@ -12,6 +12,7 @@ pub(crate) enum FontDropdown {
 }
 
 use crate::app::SumatRustApp;
+use crate::icons;
 use crate::spx;
 use crate::palette::{build_palette_items, filter_palette_items};
 use gpui::{
@@ -55,7 +56,10 @@ impl SumatRustApp {
         let recents: Vec<String> = self.recent_files.iter().take(12).cloned().collect();
         let z = self.ui_zoom();
 
-        let menu_item = |id: &'static str, label: &'static str, shortcut: &'static str| {
+        let menu_item = |id: &'static str,
+                         ic: &'static str,
+                         label: &'static str,
+                         shortcut: &'static str| {
             div()
                 .id(id)
                 .h(spx(30.0, z))
@@ -64,12 +68,21 @@ impl SumatRustApp {
                 .flex()
                 .items_center()
                 .justify_between()
+                .gap(spx(12.0, z))
                 .cursor_pointer()
                 .text_xs()
                 .text_color(t.chrome_fg)
                 .hover(move |s| s.bg(t.hover_bg))
-                .child(label)
-                .child(div().text_color(t.muted_fg).child(shortcut))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(spx(10.0, z))
+                        .min_w_0()
+                        .child(icons::icon(ic, spx(15.0, z), t.chrome_fg))
+                        .child(label),
+                )
+                .child(div().flex_none().text_color(t.muted_fg).child(shortcut))
         };
 
         let mut panel = div()
@@ -100,7 +113,7 @@ impl SumatRustApp {
                     cx.stop_propagation();
                 }),
             )
-            .child(menu_item("hm-open", "Open…", "Ctrl+O").on_mouse_down(
+            .child(menu_item("hm-open", icons::FOLDER_OPEN, "Open…", "Ctrl+O").on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
                     this.hamburger_open = false;
@@ -108,14 +121,14 @@ impl SumatRustApp {
                 }),
             ))
             .child(
-                menu_item("hm-palette", "Command Palette…", "Ctrl+K").on_mouse_down(
+                menu_item("hm-palette", icons::TERMINAL, "Command Palette…", "Ctrl+K").on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _ev, _window, cx| {
                         this.open_palette(cx);
                     }),
                 ),
             )
-            .child(menu_item("hm-settings", "Settings…", "").on_mouse_down(
+            .child(menu_item("hm-settings", icons::SETTINGS, "Settings…", "").on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, _window, cx| {
                     this.close_overlays();
@@ -153,6 +166,7 @@ impl SumatRustApp {
                         .rounded(spx(4.0, z))
                         .flex()
                         .items_center()
+                        .gap(spx(10.0, z))
                         .cursor_pointer()
                         .text_xs()
                         .text_color(t.chrome_fg)
@@ -166,28 +180,43 @@ impl SumatRustApp {
                                 this.open_path(Path::new(&open_path), None, window, cx);
                             }),
                         )
-                        .child(SharedString::from(name)),
+                        .child(icons::icon(icons::FILE_TEXT, spx(14.0, z), t.muted_fg))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(SharedString::from(name)),
+                        ),
                 );
             }
         }
 
         panel = panel
             .child(div().h(spx(1.0, z)).w_full().my(spx(4.0, z)).bg(t.hairline))
-            .child(menu_item("hm-about", "About SumatRustPDF", "").on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _ev, _window, cx| {
-                    this.close_overlays();
-                    this.about_open = true;
-                    cx.notify();
-                }),
-            ))
-            .child(menu_item("hm-exit", "Exit", "Alt+F4").on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _ev, window, _cx| {
-                    this.save_all_sessions();
-                    window.remove_window();
-                }),
-            ));
+            .child(
+                menu_item("hm-about", icons::INFO_SQUARE, "About SumatRustPDF", "").on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _window, cx| {
+                        this.close_overlays();
+                        this.about_open = true;
+                        cx.notify();
+                    }),
+                ),
+            );
+
+        // Exit closes the standalone window; inside Visual Studio the tool window is owned by VS.
+        if show_menu_exit(self.is_embedded()) {
+            panel = panel.child(
+                menu_item("hm-exit", icons::LOG_OUT, "Exit", "Alt+F4").on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, window, _cx| {
+                        this.save_all_sessions();
+                        window.remove_window();
+                    }),
+                ),
+            );
+        }
 
         div()
             .id("hamburger-backdrop")
@@ -1562,4 +1591,14 @@ impl SumatRustApp {
             )
             .into_any_element()
     }
+}
+
+/// The hamburger menu offers Exit only in the standalone app, not when embedded in Visual Studio.
+pub(crate) fn show_menu_exit(embedded: bool) -> bool {
+    !embedded
+}
+
+/// The titlebar "i" (About) button is shown only in the standalone app.
+pub(crate) fn show_titlebar_about(embedded: bool) -> bool {
+    !embedded
 }

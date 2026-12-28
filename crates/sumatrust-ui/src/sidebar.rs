@@ -28,7 +28,7 @@ impl SumatRustApp {
         let render_mode = self.settings.page_theme;
         // Titlebar + accent line + toolbar (+ find bar) plus the sidebar header, all scaled by UI zoom.
         let accent = if self.tabs.is_empty() { 1.0 } else { 2.0 };
-        let chrome_h = (36.0 + accent + 38.0 + if self.find_open { 38.0 } else { 0.0 } + 32.0) * z as f64;
+        let chrome_h = (36.0 + accent + self.toolbar_height_px(z as f64) + if self.find_open { 38.0 } else { 0.0 } + 32.0) * z as f64;
         let sidebar_h = (f32::from(window.viewport_size().height) as f64 - chrome_h).max(120.0);
         let outline_row_h = OUTLINE_ROW_HEIGHT * z as f64;
         let thumb_item_h = THUMB_ITEM_HEIGHT * z as f64;

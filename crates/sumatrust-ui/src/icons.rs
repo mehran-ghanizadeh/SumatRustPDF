@@ -31,6 +31,10 @@ const ICONS: &[(&str, &[u8])] = &[
     icon_asset!("window-maximize.svg"),
     icon_asset!("window-restore.svg"),
     icon_asset!("window-close.svg"),
+    icon_asset!("x.svg"),
+    icon_asset!("terminal.svg"),
+    icon_asset!("file-text.svg"),
+    icon_asset!("log-out.svg"),
 ];
 
 pub const FOLDER_OPEN: &str = "icons/folder-open.svg";
@@ -50,6 +54,10 @@ pub const WINDOW_MINIMIZE: &str = "icons/window-minimize.svg";
 pub const WINDOW_MAXIMIZE: &str = "icons/window-maximize.svg";
 pub const WINDOW_RESTORE: &str = "icons/window-restore.svg";
 pub const WINDOW_CLOSE: &str = "icons/window-close.svg";
+pub const X: &str = "icons/x.svg";
+pub const TERMINAL: &str = "icons/terminal.svg";
+pub const FILE_TEXT: &str = "icons/file-text.svg";
+pub const LOG_OUT: &str = "icons/log-out.svg";
 
 /// Asset source backed by icons compiled into the executable.
 pub struct EmbeddedAssets;
@@ -106,6 +114,10 @@ mod tests {
             WINDOW_MAXIMIZE,
             WINDOW_RESTORE,
             WINDOW_CLOSE,
+            X,
+            TERMINAL,
+            FILE_TEXT,
+            LOG_OUT,
         ] {
             let data = assets
                 .load(path)
@@ -116,7 +128,7 @@ mod tests {
             assert!(text.contains("stroke="), "{path}");
         }
         assert!(assets.load("icons/missing.svg").unwrap().is_none());
-        assert_eq!(assets.list("icons/").unwrap().len(), 17);
+        assert_eq!(assets.list("icons/").unwrap().len(), 21);
     }
 
     #[test]

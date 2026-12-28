@@ -3,7 +3,11 @@ use crate::app::SumatRustApp;
 use crate::icons;
 use crate::tabs::SidebarMode;
 use gpui::Hsla;
-use gpui::{deferred, div, prelude::*, AnyElement, Context, MouseButton, SharedString, Window};
+use crate::theme::Theme;
+use gpui::{
+    canvas, deferred, div, prelude::*, AnyElement, Context, IntoElement, MouseButton,
+    Render, SharedString, Window,
+};
 use sumatrust_core::model::{ViewMode, ZoomMode};
 
 impl SumatRustApp {
@@ -33,6 +37,8 @@ impl SumatRustApp {
 
         let sidebar_mode = self.sidebar_mode;
         let z = self.ui_zoom();
+        let win_w = f32::from(window.viewport_size().width);
+        let compact_labels = toolbar_compact_labels(win_w, z);
         let page_editing = self.page_jump_editing;
         let (jump_before, jump_after) = self.page_jump_input.display_parts(false);
 
@@ -49,10 +55,13 @@ impl SumatRustApp {
             div()
                 .id(id)
                 .h(spx(26.0, z))
-                .pl(spx(7.0, z))
-                .pr(spx(9.0, z))
+                .when(compact_labels, |el| {
+                    el.w(spx(28.0, z)).px(spx(0.0, z))
+                })
+                .when(!compact_labels, |el| el.pl(spx(7.0, z)).pr(spx(9.0, z)))
                 .rounded(spx(4.0, z))
                 .flex()
+                .flex_none()
                 .items_center()
                 .justify_center()
                 .gap(spx(6.0, z))
@@ -61,8 +70,18 @@ impl SumatRustApp {
                 .when(enabled, |el| {
                     el.cursor_pointer().hover(move |s| s.bg(t.hover_bg))
                 })
+                .when(compact_labels, |el| {
+                    el.tooltip(move |_window, cx| {
+                        cx.new(|_| ToolbarTooltip {
+                            text: label,
+                            theme: t,
+                            zoom: z,
+                        })
+                        .into()
+                    })
+                })
                 .child(icons::icon(ic, spx(16.0, z), color))
-                .child(label)
+                .when(!compact_labels, |el| el.child(label))
         };
 
         let chevron_btn = |id: &'static str, ic: &'static str, enabled: bool| {
@@ -146,11 +165,15 @@ impl SumatRustApp {
                 .child(label)
         };
 
-        let left_group = div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(spx(2.0, z))
+        let cluster = || {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(spx(2.0, z))
+        };
+
+        let open_print = cluster()
             .child(icon_btn("tb-open", icons::FOLDER_OPEN, "Open", true).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
@@ -165,7 +188,9 @@ impl SumatRustApp {
                     }
                 }),
             ))
-            .child(sep())
+            ;
+
+        let pages = cluster()
             .child(chevron_btn("tb-prev", icons::CHEVRON_LEFT, has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
@@ -179,7 +204,9 @@ impl SumatRustApp {
                     this.next_page(window, cx);
                 }),
             ))
-            .child(sep())
+            ;
+
+        let zoom = cluster()
             .child(chevron_btn("tb-zoom-out", icons::MINUS, has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
@@ -247,7 +274,9 @@ impl SumatRustApp {
                     this.zoom_in(window, cx);
                 }),
             ))
-            .child(sep())
+            ;
+
+        let rotate = cluster()
             .child(chevron_btn("tb-rot-ccw", icons::ROTATE_CCW, has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
@@ -260,10 +289,12 @@ impl SumatRustApp {
                     this.rotate_cw(window, cx);
                 }),
             ))
-            .child(sep())
-            .child(
+            ;
+
+        let view_modes = cluster().child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap(spx(2.0, z))
                     .p(spx(2.0, z))
@@ -313,6 +344,9 @@ impl SumatRustApp {
                         }),
                     ),
             )
+            ;
+
+        let find_settings = cluster()
             .child(icon_btn("tb-find", icons::SEARCH, "Find", has_tab).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, _window, cx| {
@@ -331,9 +365,28 @@ impl SumatRustApp {
             ));
 
 
+        let left_group = div()
+            .flex()
+            .flex_wrap()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap_x(spx(4.0, z))
+            .gap_y(spx(4.0, z))
+            .child(open_print)
+            .child(sep())
+            .child(pages)
+            .child(sep())
+            .child(zoom)
+            .child(sep())
+            .child(rotate)
+            .child(sep())
+            .child(view_modes)
+            .child(find_settings);
+
         let right_group = div()
             .flex()
-            .flex_shrink_0()
+            .flex_none()
             .items_center()
             .gap(spx(4.0, z))
             .child(
@@ -379,20 +432,100 @@ impl SumatRustApp {
                     ),
             );
 
+        // Record the laid-out toolbar height so viewport/sidebar sizing follows wrapped rows.
+        let height_cell = self.toolbar_height.clone();
+        let measure = canvas(
+            move |bounds, window, _cx| {
+                let h = f32::from(bounds.size.height);
+                if (height_cell.get() - h).abs() > 0.5 {
+                    height_cell.set(h);
+                    window.on_next_frame(|window, _cx| window.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+
         div()
             .id("main-toolbar")
-            .h(spx(38.0, z))
+            .relative()
+            .min_h(spx(38.0, z))
             .w_full()
-            .overflow_x_scroll()
+            .flex_none()
             .bg(t.window_bg)
             .border_b_1()
             .border_color(t.hairline)
             .px(spx(8.0, z))
+            .py(spx(4.0, z))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
+            .gap_x(spx(4.0, z))
+            .gap_y(spx(4.0, z))
+            .child(measure)
             .child(left_group)
             .child(right_group)
             .into_any_element()
+    }
+}
+
+/// Below this window width (scaled by UI zoom) Open, Print, Find, and Settings show icons only.
+pub(crate) const TOOLBAR_COMPACT_WIDTH: f32 = 860.0;
+
+pub(crate) fn toolbar_compact_labels(window_width: f32, ui_zoom: f32) -> bool {
+    window_width < TOOLBAR_COMPACT_WIDTH * ui_zoom.max(0.5)
+}
+
+struct ToolbarTooltip {
+    text: &'static str,
+    theme: Theme,
+    zoom: f32,
+}
+
+impl Render for ToolbarTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let z = self.zoom;
+        div()
+            .px(spx(8.0, z))
+            .py(spx(4.0, z))
+            .rounded(spx(4.0, z))
+            .bg(t.panel_bg)
+            .border_1()
+            .border_color(t.hairline)
+            .shadow(t.menu_shadow())
+            .text_xs()
+            .text_color(t.chrome_fg)
+            .child(self.text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::{show_menu_exit, show_titlebar_about};
+
+    #[test]
+    fn embedded_mode_hides_exit_and_titlebar_about() {
+        assert!(show_menu_exit(false));
+        assert!(!show_menu_exit(true));
+        assert!(show_titlebar_about(false));
+        assert!(!show_titlebar_about(true));
+    }
+
+    #[test]
+    fn compact_labels_follow_width_and_ui_zoom() {
+        assert!(!toolbar_compact_labels(1200.0, 1.0));
+        assert!(!toolbar_compact_labels(860.0, 1.0));
+        assert!(toolbar_compact_labels(859.0, 1.0));
+        assert!(toolbar_compact_labels(420.0, 1.0));
+        // At 200% UI zoom the controls are twice as wide, so labels collapse sooner.
+        assert!(toolbar_compact_labels(1200.0, 2.0));
+        // At 50% UI zoom a moderately narrow window still fits the labels.
+        assert!(!toolbar_compact_labels(600.0, 0.5));
     }
 }
