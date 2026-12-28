@@ -16,9 +16,12 @@ use crate::icons;
 use crate::spx;
 use crate::palette::{build_palette_items, filter_palette_items};
 use gpui::{
-    deferred, div, prelude::*, rgb, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
+    deferred, div, img, prelude::*, rgb, AnyElement, Context, FontWeight, ImageSource, MouseButton,
+    RenderImage, SharedString, Window,
 };
+use image::{Frame, RgbaImage};
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use sumatrust_core::color::{background_rgb, text_rgb};
 use sumatrust_core::model::{AccentPreset, RenderMode, ZoomMode};
 
@@ -1114,12 +1117,29 @@ impl SumatRustApp {
             .gap(spx(10.0, z))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
+                // Header: app icon + titlebar-style wordmark (Sumat + Rust in accent + PDF).
                 div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.chrome_fg)
-                    .child("SumatRustPDF"),
+                    .flex()
+                    .items_center()
+                    .gap(spx(10.0, z))
+                    .child(
+                        img(ImageSource::Render(about_app_icon()))
+                            .flex_none()
+                            .w(spx(32.0, z))
+                            .h(spx(32.0, z)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .text_size(spx(18.0, z))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(div().text_color(t.chrome_fg).child("Sumat"))
+                            .child(div().text_color(t.accent).child("Rust"))
+                            .child(div().text_color(t.chrome_fg).child("PDF")),
+                    ),
             )
+            .child(div().w_full().h(spx(1.0, z)).bg(t.hairline))
             .child(
                 div()
                     .text_xs()
@@ -1601,4 +1621,34 @@ pub(crate) fn show_menu_exit(embedded: bool) -> bool {
 /// The titlebar "i" (About) button is shown only in the standalone app.
 pub(crate) fn show_titlebar_about(embedded: bool) -> bool {
     !embedded
+}
+
+/// The bright PDF app icon (same artwork as the exe and VSIX icons), decoded once as BGRA.
+fn about_app_icon() -> Arc<RenderImage> {
+    static ICON: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    ICON.get_or_init(|| {
+        let png = include_bytes!("../assets/app-icon-128.png");
+        let mut rgba = image::load_from_memory(png)
+            .expect("embedded app icon PNG")
+            .to_rgba8();
+        for px in rgba.pixels_mut() {
+            px.0.swap(0, 2);
+        }
+        let (w, h) = rgba.dimensions();
+        let buf = RgbaImage::from_raw(w, h, rgba.into_raw()).expect("app icon buffer");
+        Arc::new(RenderImage::new([Frame::new(buf)]))
+    })
+    .clone()
+}
+
+#[cfg(test)]
+mod about_tests {
+    #[test]
+    fn embedded_about_icon_is_the_vsix_128_artwork() {
+        let ui = include_bytes!("../assets/app-icon-128.png");
+        let vsix = include_bytes!("../../../vsix/SumatRustPDF.Vsix/Resources/sumatrustpdf-128.png");
+        assert_eq!(ui, vsix);
+        let decoded = image::load_from_memory(ui).expect("decode app icon");
+        assert_eq!((decoded.width(), decoded.height()), (128, 128));
+    }
 }
